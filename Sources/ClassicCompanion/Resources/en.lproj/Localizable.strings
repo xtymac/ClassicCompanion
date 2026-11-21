@@ -159,6 +159,8 @@
 "diag.collect.help" = "Refresh page capabilities and the official Read Aloud structure, and write the report file";
 "diag.copyReport" = "Copy Report";
 "diag.copyReport.help" = "The report keeps its original Chinese field names so it can be compared with earlier reports and read by scripts.";
+"diag.copyLog" = "Copy Log";
+"diag.copyLog.help" = "Copy the log list below as plain text (up to the last 300 lines). Identical consecutive lines are shown once, marked ×N.";
 "diag.resetGateC" = "Reset Gate C Counters";
 "diag.row.build" = "Build";
 "diag.row.hotkey" = "Shortcut";

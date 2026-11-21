@@ -159,6 +159,8 @@
 "diag.collect.help" = "ページの機能と公式読み上げの構造を更新し、レポートファイルに書き込みます";
 "diag.copyReport" = "レポートをコピー";
 "diag.copyReport.help" = "以前の記録と比べたりスクリプトで読み取ったりできるよう、レポートの項目名は元の中国語のままです。";
+"diag.copyLog" = "ログをコピー";
+"diag.copyLog.help" = "下のログ一覧をプレーンテキストでコピーします（最新の最大 300 行）。連続する同じ行は 1 行にまとめ、×N と表示します。";
 "diag.resetGateC" = "Gate C のカウントをリセット";
 "diag.row.build" = "ビルド";
 "diag.row.hotkey" = "ショートカット";

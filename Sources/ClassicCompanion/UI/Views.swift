@@ -401,6 +401,12 @@ struct DiagnosticsView: View {
                     NSPasteboard.general.setString(diagnostics.report(build: build), forType: .string)
                 }
                 .help(L10n.string("diag.copyReport.help"))
+                Button(L10n.string("diag.copyLog")) {
+                    let style = timeStyle
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Diagnostics.logText(diagnostics.entries) { $0.formatted(style) }, forType: .string)
+                }
+                .help(L10n.string("diag.copyLog.help"))
                 Button(L10n.string("diag.resetGateC")) { diagnostics.resetCycleCounters() }
             }
             let c = diagnostics.capabilities
@@ -456,7 +462,7 @@ struct DiagnosticsView: View {
 
             ScrollViewReader { proxy in
                 List(diagnostics.entries) { e in
-                    Text("\(e.date.formatted(Date.FormatStyle(date: .omitted, time: .standard).locale(languages.locale))) [\(e.category)] \(e.message)")
+                    Text(e.line(time: e.date.formatted(timeStyle)))
                         .font(.system(.caption2, design: .monospaced))
                         .textSelection(.enabled)
                         .id(e.id)
@@ -502,6 +508,11 @@ struct DiagnosticsView: View {
         guard let owner else { return text }
         return owner.closed ? L10n.format("diag.tab.closed", in: language, owner.number, text)
                             : L10n.format("diag.tab.open", in: language, owner.number, text)
+    }
+
+    /// 日志列表和复制的日志用同一种时间写法，跟界面语言。
+    private var timeStyle: Date.FormatStyle {
+        Date.FormatStyle(date: .omitted, time: .standard).locale(languages.locale)
     }
 
     /// 还没采集、没测量时，报告里写的是固定的中文；窗口里按界面语言显示。
