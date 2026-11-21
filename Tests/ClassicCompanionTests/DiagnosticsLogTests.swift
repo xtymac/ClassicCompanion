@@ -121,8 +121,8 @@ final class DiagnosticsLogTests: XCTestCase {
     }
 }
 
-/// 日志列表跟不跟到底（LogFollow）。数字按 300 行的列表：内容 7220 点高、可见 300 点，最底是 6920；
-/// 滚到最后一行停在 6910（底下留 10 点）。
+/// 日志列表跟不跟到底（LogFollow）。数字按 300 行的列表：内容 7220 点高、可见 300 点，末端是 6920
+/// （滚到末端时列表底下约 10 点的留白也露出来）。
 final class LogFollowTests: XCTestCase {
     private typealias P = LogFollow.Position
 
@@ -130,11 +130,11 @@ final class LogFollowTests: XCTestCase {
         P(offset: offset, contentHeight: content, containerHeight: container)
     }
 
-    /// 已经跟到底的状态：第一次排好停在顶上，然后滚到最后一行。
+    /// 已经跟到底的状态：第一次排好停在顶上，然后滚到末端。
     private func atBottom() -> LogFollow {
         let f = LogFollow()
         _ = f.moved(to: p(0))
-        _ = f.moved(to: p(6910))
+        _ = f.moved(to: p(6920))
         return f
     }
 
@@ -144,7 +144,7 @@ final class LogFollowTests: XCTestCase {
         XCTAssertFalse(f.moved(to: p(0, content: 0, container: 0)), "还没排版")
         XCTAssertFalse(f.moved(to: p(0, container: 0)), "还没排版")
         XCTAssertTrue(f.moved(to: p(0)), "第一次排好、停在顶上：滚到底")
-        XCTAssertFalse(f.moved(to: p(6910)), "滚到了最后一行")
+        XCTAssertFalse(f.moved(to: p(6920)), "滚到了末端")
         XCTAssertTrue(f.following)
     }
 
@@ -152,16 +152,16 @@ final class LogFollowTests: XCTestCase {
         let f = LogFollow()
         XCTAssertFalse(f.moved(to: p(0, content: 120)))
         XCTAssertTrue(f.following)
-        XCTAssertTrue(f.moved(to: p(0, content: 360)), "新行把列表撑得比可见区域高出两行多：滚到底")
+        XCTAssertTrue(f.moved(to: p(0, content: 360)), "新行把列表撑得比可见区域高：滚到底")
     }
 
     /// 在底部时新行（或合并后最后一行折成两行）把列表撑长，滚动落地前看上去不在底部，仍算跟随。
     func testNewLinesAtTheBottomKeepFollowing() {
         let f = atBottom()
         XCTAssertTrue(f.following)
-        XCTAssertTrue(f.moved(to: p(6910, content: 7244)), "内容变长、位置没动：滚回底部")
+        XCTAssertTrue(f.moved(to: p(6920, content: 7244)), "内容变长、位置没动：滚回底部")
         XCTAssertTrue(f.following)
-        XCTAssertFalse(f.moved(to: p(6934, content: 7244)), "滚动落地")
+        XCTAssertFalse(f.moved(to: p(6944, content: 7244)), "滚动落地")
         XCTAssertTrue(f.following)
     }
 
@@ -173,12 +173,12 @@ final class LogFollowTests: XCTestCase {
         XCTAssertFalse(f.moved(to: p(2000, content: 7244)), "内容变长也不动")
         XCTAssertFalse(f.moved(to: p(5000, content: 7244)), "往下翻了但没到底")
         XCTAssertFalse(f.following)
-        XCTAssertFalse(f.moved(to: p(6944, content: 7244)), "翻到底")
+        XCTAssertFalse(f.moved(to: p(6930, content: 7244)), "翻到离末端一行以内")
         XCTAssertTrue(f.following)
-        XCTAssertTrue(f.moved(to: p(6944, content: 7300)), "又在跟随：新行滚到底")
+        XCTAssertTrue(f.moved(to: p(6930, content: 7300)), "又在跟随：新行滚到底")
     }
 
-    /// 离底部一行（24 点）以内算在底部。
+    /// 用户滚动时离末端一行（24 点）以内算在底部；只有可见区域移动时不要求再滚，不跟用户抢。
     func testWithinOneRowOfTheBottomCountsAsTheBottom() {
         XCTAssertTrue(LogFollow.isAtBottom(p(6920)))
         XCTAssertTrue(LogFollow.isAtBottom(p(6896)))
@@ -187,31 +187,67 @@ final class LogFollowTests: XCTestCase {
         XCTAssertFalse(LogFollow.isAtBottom(P(offset: 6896, contentHeight: 7220, containerHeight: 300, bottomInset: 20)),
                        "底部留白算在内容里")
         let f = atBottom()
+        XCTAssertFalse(f.moved(to: p(6910)), "往上动了一点，不拉回去")
         XCTAssertFalse(f.moved(to: p(6900)))
-        XCTAssertTrue(f.following, "往上动了一点，还在一行以内")
+        XCTAssertTrue(f.following, "还在一行以内")
         XCTAssertFalse(f.moved(to: p(6890)))
         XCTAssertFalse(f.following)
     }
 
-    /// 程序滚到最后一行但底下差得比一行多（例如最后一行很高）：是往下移的，不算离开。
+    /// 末端只差不到 1 点（像素取整）算贴到了；底部留白算在内容里。
+    func testEndOfTheContent() {
+        XCTAssertTrue(LogFollow.isAtEnd(p(6920)))
+        XCTAssertTrue(LogFollow.isAtEnd(p(6919)))
+        XCTAssertFalse(LogFollow.isAtEnd(p(6918)))
+        XCTAssertTrue(LogFollow.isAtEnd(p(6950)), "弹性滚过了头")
+        XCTAssertTrue(LogFollow.isAtEnd(p(0, content: 120)), "列表比可见区域短")
+        XCTAssertFalse(LogFollow.isAtEnd(P(offset: 6920, contentHeight: 7220, containerHeight: 300, bottomInset: 20)))
+    }
+
+    /// 程序滚到最后一行但底下差得比一行多（例如最后一行很高）：是往下移的，不算离开；尺寸再变就再滚。
     func testScrollThatLandsShortOfTheBottomKeepsFollowing() {
         let f = atBottom()
-        XCTAssertTrue(f.moved(to: p(6910, content: 7300)))
+        XCTAssertTrue(f.moved(to: p(6920, content: 7300)))
         XCTAssertFalse(f.moved(to: p(6950, content: 7300)))
         XCTAssertTrue(f.following)
+        XCTAssertTrue(f.moved(to: p(6950, content: 7324)))
     }
 
     /// 跟随时窗口变矮就滚回底部，变高时位置被夹到底仍在底部；翻上去以后改窗口大小不拉回去。
     func testWindowResize() {
         let f = atBottom()
-        XCTAssertTrue(f.moved(to: p(6910, container: 200)), "变矮")
-        XCTAssertFalse(f.moved(to: p(7010, container: 200)))
+        XCTAssertTrue(f.moved(to: p(6920, container: 200)), "变矮")
+        XCTAssertFalse(f.moved(to: p(7020, container: 200)))
         XCTAssertTrue(f.following)
         XCTAssertFalse(f.moved(to: p(6720, container: 500)), "变高，位置被夹到底")
         XCTAssertTrue(f.following)
         XCTAssertFalse(f.moved(to: p(3000, container: 500)))
         XCTAssertFalse(f.moved(to: p(3000, container: 200)))
         XCTAssertFalse(f.following)
+    }
+
+    /// 拖动窗口下边时一次只收几点，每一步都在一行以内：跟随时每一步都要滚回末端，
+    /// 否则松手时最后一行会被遮住大半（实机上看到的问题）。
+    func testWindowShrinkingAFewPointsAtATimeStaysAtTheEnd() {
+        let f = atBottom()
+        var offset: CGFloat = 6920
+        for container in stride(from: CGFloat(298), through: 240, by: -2) {
+            XCTAssertTrue(f.moved(to: p(offset, container: container)), "变矮到 \(container)")
+            offset = 7220 - container
+            XCTAssertFalse(f.moved(to: p(offset, container: container)), "滚动落地")
+            XCTAssertTrue(f.following)
+        }
+    }
+
+    /// 滚动落地的同一步里窗口又变矮了：可见区域是往下移的，但还没到末端，要再滚一次。
+    func testScrollLandingWhileTheWindowKeepsShrinking() {
+        let f = atBottom()
+        XCTAssertTrue(f.moved(to: p(6920, container: 260)))
+        XCTAssertTrue(f.moved(to: p(6960, container: 220)), "落地时又矮了 40 点，离末端超过一行")
+        XCTAssertTrue(f.following)
+        XCTAssertTrue(f.moved(to: p(7000, container: 210)), "落地时又矮了 10 点，在一行以内")
+        XCTAssertFalse(f.moved(to: p(7010, container: 210)), "到了末端")
+        XCTAssertTrue(f.following)
     }
 
     /// 缓冲满 300 行以后条数不变，合并重复只改最后一行的次数：两种都要让 Tail 变。
