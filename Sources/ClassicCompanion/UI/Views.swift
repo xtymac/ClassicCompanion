@@ -380,12 +380,75 @@ struct LoadProblemView: View {
     }
 }
 
+/// 诊断窗口的日志列表要不要跟到最底下：用户本来就在底部才跟着新行走；往上翻看旧行时不拉回去，翻回底部再接着跟。
+/// 窗口第一次出现时从底部开始。只有可见区域移动了（用户滚动、程序滚到底、系统把位置夹在边上）才重新判断在不在底部；
+/// 内容变长、窗口变矮这类尺寸变化不算用户离开——新行刚把列表撑长、滚到底还没落地的那一刻，看上去也不在底部。
+/// 用引用类型：滚动时每帧都调用 `moved(to:)`，改它不该让整个窗口重算。
+final class LogFollow {
+    /// 列表滚动的竖直几何量，单位点。offset 是可见区域顶边在内容里的位置。
+    struct Position: Equatable {
+        var offset: CGFloat
+        var contentHeight: CGFloat
+        var containerHeight: CGFloat
+        var bottomInset: CGFloat = 0
+    }
+
+    /// 最后一行的身份和次数。新行（缓冲满 300 行以后也一样）和合并的重复行都会让它变；
+    /// 只看条数的话，满 300 行以后就不变了，合并重复也从来不变。
+    struct Tail: Equatable {
+        let id: UUID?
+        let count: Int
+
+        init(_ entries: [Diagnostics.Entry]) {
+            id = entries.last?.id
+            count = entries.last?.count ?? 0
+        }
+    }
+
+    /// 离底部不超过这么多点就算在底部。一行约 24 点；滚到最后一行时列表下面还留约 10 点空白。
+    static let tolerance: CGFloat = 24
+
+    /// 最后一行变了时要不要滚到底。一开始是 true，所以第一次出现时从底部开始。
+    private(set) var following = true
+    private var last: Position?
+
+    static func isAtBottom(_ p: Position) -> Bool {
+        p.contentHeight + p.bottomInset - (p.offset + p.containerHeight) <= tolerance
+    }
+
+    /// 列表的几何量变了。返回 true 表示要滚到最后一行。
+    func moved(to p: Position) -> Bool {
+        // 还没排版（高度是 0）时不判断。
+        guard p.contentHeight > 0, p.containerHeight > 0 else { return false }
+        defer { last = p }
+        if let last, p.offset != last.offset {
+            if Self.isAtBottom(p) {
+                following = true
+            } else if p.offset < last.offset {
+                following = false
+            }
+            // 往下移了但还没到底（比如滚到最后一行时底下差几点）：保持原样。
+            return false
+        }
+        // 第一次排好，或者只有尺寸变了：还在跟随就滚回底部。
+        return following && !Self.isAtBottom(p)
+    }
+}
+
+extension LogFollow.Position {
+    init(_ geometry: ScrollGeometry) {
+        self.init(offset: geometry.contentOffset.y, contentHeight: geometry.contentSize.height,
+                  containerHeight: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
+    }
+}
+
 struct DiagnosticsView: View {
     @ObservedObject var diagnostics: Diagnostics
     let build: String
     let onCollect: () -> Void
     let onExperiment: (ExperimentKind) -> Void
     @State private var rate = 1.5
+    @State private var follow = LogFollow()
     @ObservedObject private var languages = LanguageController.shared
 
     /// 窗口里的标签和按钮按界面语言；数值、页面类型、选择器这些机器字段原样显示。复制的报告保持原来的中文字段名。
@@ -467,8 +530,12 @@ struct DiagnosticsView: View {
                         .textSelection(.enabled)
                         .id(e.id)
                 }
-                .onChange(of: diagnostics.entries.count) {
-                    if let last = diagnostics.entries.last { proxy.scrollTo(last.id) }
+                .onScrollGeometryChange(for: LogFollow.Position.self, of: LogFollow.Position.init) { _, position in
+                    // 这里是排版之后的回调，滚动放到下一轮主循环，不在排版当中再改位置。
+                    if follow.moved(to: position) { DispatchQueue.main.async { scrollToLastLine(proxy) } }
+                }
+                .onChange(of: LogFollow.Tail(diagnostics.entries)) {
+                    if follow.following { scrollToLastLine(proxy) }
                 }
             }
         }
@@ -508,6 +575,10 @@ struct DiagnosticsView: View {
         guard let owner else { return text }
         return owner.closed ? L10n.format("diag.tab.closed", in: language, owner.number, text)
                             : L10n.format("diag.tab.open", in: language, owner.number, text)
+    }
+
+    private func scrollToLastLine(_ proxy: ScrollViewProxy) {
+        if let last = diagnostics.entries.last { proxy.scrollTo(last.id, anchor: .bottom) }
     }
 
     /// 日志列表和复制的日志用同一种时间写法，跟界面语言。
