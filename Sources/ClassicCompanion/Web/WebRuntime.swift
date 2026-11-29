@@ -117,7 +117,10 @@ final class WebRuntime: NSObject {
     var setMediaSuspended: @MainActor (WKWebView, Bool) -> Void = { _, _ in }
 
     /// 消息桥白名单
-    private static let allowedMessageTypes: Set<String> = ["escape", "readAloudStart"]
+    private static let allowedMessageTypes: Set<String> = Set(["escape", "readAloudStart", "composerTuck"])
+        .union(composerShowReasons.keys.map { "composerShow" + $0 })
+    /// 滚动收起的输入框放出来的原因（页面脚本 autoHideUserScript 发的消息名的后半截），只用于日志。
+    private static let composerShowReasons = ["Down": "往后读", "Bottom": "滚到底", "Edge": "鼠标到底边", "Typed": "按键", "App": "应用让它放出来"]
 
     /// tab：这个运行时属于哪个标签页，日志带上它的标签。正式运行由 ChatTab.make 传；不传（nil）就不带，
     /// 测试里单独建的运行时就是这样。
@@ -206,7 +209,7 @@ final class WebRuntime: NSObject {
         let ucc = webView.configuration.userContentController
         ucc.removeAllUserScripts()
         // Remove the installed listener too when enhancements are disabled.
-        webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.()", in: nil, in: .defaultClient) { _ in }
+        webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.(); window.__ccRemoveAutoHide?.()", in: nil, in: .defaultClient) { _ in }
         // 此脚本还负责输入法 Esc 和光标保护，不随“Esc 隐藏窗口”开关停用；是否隐藏由原生 escape 消息处理时判断。
         guard settings.webEnhancements else { return }
         let script = WKUserScript(source: AdapterScripts.escapeUserScript,
@@ -218,10 +221,13 @@ final class WebRuntime: NSObject {
                                        forMainFrameOnly: true, in: .defaultClient))
         ucc.addUserScript(WKUserScript(source: AdapterScripts.readAloudStartUserScript, injectionTime: .atDocumentEnd,
                                        forMainFrameOnly: true, in: .defaultClient))
+        ucc.addUserScript(WKUserScript(source: AdapterScripts.autoHideUserScript, injectionTime: .atDocumentEnd,
+                                       forMainFrameOnly: true, in: .defaultClient))
         // 已加载的页面立即生效
         webView.evaluateJavaScript(AdapterScripts.escapeUserScript, in: nil, in: .defaultClient) { _ in }
         webView.evaluateJavaScript(AdapterScripts.quickHideUserScript, in: nil, in: .defaultClient) { _ in }
         webView.evaluateJavaScript(AdapterScripts.readAloudStartUserScript, in: nil, in: .defaultClient) { _ in }
+        webView.evaluateJavaScript(AdapterScripts.autoHideUserScript, in: nil, in: .defaultClient) { _ in }
     }
 
     /// 朗读刚开始的这段时间（#11）：窗口被别的窗口完全挡住时，网页仍算可见，还没出声的播放不会被 WebKit 暂停。
@@ -1348,6 +1354,11 @@ extension WebRuntime: WKScriptMessageHandler {
         case "readAloudStart":
             guard settings.webEnhancements else { return }
             keepVisibleWhileCovered()
+        case "composerTuck":
+            // 输入框收起放出都是页面自己的事，这里只写日志。
+            log("page", "滚动收起输入框")
+        case _ where type.hasPrefix("composerShow"):
+            log("page", "输入框放出来：\(Self.composerShowReasons[String(type.dropFirst("composerShow".count))] ?? "")")
         default:
             break
         }
