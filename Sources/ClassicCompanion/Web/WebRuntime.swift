@@ -282,6 +282,14 @@ final class WebRuntime: NSObject {
         }
     }
 
+    /// 网页视图 view 画好下一帧时调用 done（网页里等两次 requestAnimationFrame，AdapterScripts.paintedScript）。
+    /// 切换标签页时窗口先把换上来的放在下面、等它画好再换上来（ChatWindowController.onAwaitPaint）。
+    /// 脚本出错（没有页面、网页内容进程没了）也马上调用；网页一直不画（藏着、很忙）就不调用，由窗口的时限兜底。
+    /// 不读网页内容，不写日志。
+    static func awaitPaint(of view: WKWebView, _ done: @escaping @MainActor () -> Void) {
+        view.callAsyncJavaScript(AdapterScripts.paintedScript, arguments: [:], in: nil, in: .defaultClient) { _ in done() }
+    }
+
     nonisolated static func cssWidth(points: CGFloat, zoom: Double) -> Int {
         Int((points / zoom).rounded())
     }

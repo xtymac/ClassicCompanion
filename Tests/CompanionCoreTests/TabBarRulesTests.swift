@@ -16,6 +16,23 @@ import Testing
         #expect(TabBarRules.displayTitle(pageTitle: "chatgpt", isLoading: false) == "chatgpt")
     }
 
+    /// 用户 11-25 报告：标签页里开了新对话，标签还是之前的名字。新对话页、标题还是进新对话页时那个：nil。
+    @Test func displayTitleOnNewChat() {
+        #expect(TabBarRules.displayTitle(pageTitle: "Trip plan", isLoading: false, onNewChatPage: true) == nil)
+        #expect(TabBarRules.displayTitle(pageTitle: "Trip plan", isLoading: false, staleTitle: "Trip plan") == nil)
+        #expect(TabBarRules.displayTitle(pageTitle: "Budget", isLoading: false, staleTitle: "Trip plan") == "Budget")
+        #expect(TabBarRules.displayTitle(pageTitle: "Trip plan", isLoading: false, staleTitle: nil) == "Trip plan")
+    }
+
+    @Test func newChatPage() {
+        #expect(NavigationPolicy.isNewChatPage(URL(string: "https://chatgpt.com/")))
+        #expect(NavigationPolicy.isNewChatPage(URL(string: "https://chatgpt.com")))
+        #expect(NavigationPolicy.isNewChatPage(URL(string: "https://chatgpt.com/?model=x")))
+        #expect(!NavigationPolicy.isNewChatPage(URL(string: "https://chatgpt.com/c/abc")))
+        #expect(!NavigationPolicy.isNewChatPage(URL(string: "https://example.com/")))
+        #expect(!NavigationPolicy.isNewChatPage(nil))
+    }
+
     @Test func showsBarFromTwoTabs() {
         #expect(!TabBarRules.showsBar(tabCount: 1))
         #expect(TabBarRules.showsBar(tabCount: 2))

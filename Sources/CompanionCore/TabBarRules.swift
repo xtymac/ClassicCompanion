@@ -16,7 +16,13 @@ public enum TabBarRules {
     /// - 没有标题、空的、只有空白：nil。
     /// - 去掉首尾空白以后正好是 “ChatGPT”：nil。只比相等：“ChatGPT - x” 是真标题，照样显示。
     /// - 别的：去掉首尾空白以后的标题。
-    public static func displayTitle(pageTitle: String?, isLoading: Bool) -> String? {
+    /// - 在新对话页（onNewChatPage，主站首页）：nil。用户 11-25 报告：标签页里开了新对话，标签还是之前那段对话的名字——
+    ///   ChatGPT 换到新对话页时不改网页标题。
+    /// - staleTitle 不是 nil 并且网页标题还等于它：nil。它是进新对话页那一刻的标题；新对话发出第一条以后地址变成新的对话，
+    ///   ChatGPT 起好名字之前网页标题还是之前那段对话的。网页报了别的标题以后调用方清掉它。
+    public static func displayTitle(pageTitle: String?, isLoading: Bool, onNewChatPage: Bool = false,
+                                    staleTitle: String? = nil) -> String? {
+        guard !onNewChatPage, staleTitle == nil || pageTitle != staleTitle else { return nil }
         guard !isLoading, let title = pageTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
               !title.isEmpty, title != genericSiteTitle else { return nil }
         return title

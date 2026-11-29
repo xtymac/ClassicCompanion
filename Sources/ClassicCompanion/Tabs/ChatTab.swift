@@ -49,6 +49,9 @@ final class ChatTab {
     /// 不当窗口标题；日志里的标签页只用序号（【标签N】）。关闭以后不再改。
     var title: String?
     var isLoading = false
+    /// 进新对话页那一刻的网页标题（ChatTabs.urlChanged 记，见 TabBarRules.displayTitle 的 staleTitle）：网页标题还等于它时
+    /// 标签显示“新聊天”。网页报了别的标题、或者去了既不是新对话页也不是对话的页面时清掉。
+    var titleOnNewChat: String?
 
     /// 这个标签页的日志带的标签：就是它的运行时的（正式运行时是 id；测试里单独建的运行时不带，是 nil）。
     /// ChatTabs 为这个标签页写日志时用它（见 TabLog）。
