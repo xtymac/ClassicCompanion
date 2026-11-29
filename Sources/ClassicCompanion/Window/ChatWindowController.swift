@@ -140,10 +140,20 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     private var catchUp: CatchUp?
     /// 有一次补排版在进行（测试和诊断用）。
     var isCatchingUp: Bool { catchUp != nil }
+    /// 切换标签页时先在下面画好再换上来（用户 11-25 报告：切到一阵子没看的标签页时窗口白一下）：藏着的网页视图 WebKit 不画，
+    /// 再显示时第一帧画好之前露出的是 WebKit 自己的白色底。所以换上来的先放在换下去的那个下面、不藏起，等它画好
+    /// （这个入口：网页里两次 requestAnimationFrame 以后调用 done），再放到最上面、藏起换下去的；最多等 paintWaitLimit 秒，
+    /// 到了照样换。AppDelegate 接上（WebRuntime.awaitPaint(of:_:)）；nil（只建窗口的测试）：不等，马上换（原来的做法）。
+    var onAwaitPaint: ((WKWebView, @escaping @MainActor () -> Void) -> Void)?
+    var paintWaitLimit: TimeInterval = 0.3
+    /// 进行中的“先在下面画好再换上来”，见 display(_:webView:beforeCatchUp:laidOut:) 和 awaitPaint(of:under:)。
+    private var pendingSwap: PendingSwap?
+    /// 在等换上来的网页视图画好时还盖在它上面的那个（换下去的、屏幕上还露着的），没在等时是 nil（测试和诊断用）。
+    var swapCoverView: WKWebView? { pendingSwap?.cover }
     /// 补排版时盖着网页的那块（测试用），没在补排版时是 nil。
     var catchUpCoverView: NSView? { catchUp?.cover }
     /// 那块的底色（测试用）。
-    var catchUpCoverBackground: NSColor? { catchUp?.cover.fill }
+    var catchUpCoverBackground: NSColor? { catchUp?.cover?.fill }
     private var frozenPage: NSView?
     var isShowingFrozenPage: Bool { frozenPage != nil }
     /// 盖着网页的那块（旧画面加页面底色）的位置和底色，测试和诊断用。
@@ -556,6 +566,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         guard let window else { return }
         finishLayoutChange(animated: false)
         finishCatchUp("显示窗口或切模式")
+        finishPendingSwap()
         rememberQuickPosition()
         let front = NSWorkspace.shared.frontmostApplication
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
@@ -653,6 +664,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         guard let window, window.isVisible else { return }
         finishLayoutChange(animated: false)
         finishCatchUp("隐藏窗口")
+        finishPendingSwap()
         diagnostics.log("window", "隐藏：\(reason)")
         rememberQuickPosition()
         window.orderOut(nil)
@@ -1213,6 +1225,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         guard let tabBar, let tabBarHeight, tabBar.isHidden == visible else { return }
         finishLayoutChange(animated: false)
         finishCatchUp("标签栏显示或藏起")
+        finishPendingSwap()
         onWillChangeLayout?()
         tabBar.isHidden = !visible
         tabBarHeight.constant = visible ? TabBarView.height : 0
@@ -1257,6 +1270,11 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     ///    再把 newWebView 放进容器铺满、显示，键盘焦点交给它，Esc 判断和页面底色观察跟着换。
     ///    换下去的网页视图留在容器里藏起，固定在离开时的大小（D3）：之后窗口变大小它也不重新排版；不拆掉，网页内容留着。
     ///    同时记下它离开时排好版的大小和缩放（第 1 步说没排好的记作不知道），再显示时拿来比。
+    ///    先在下面画好再换上来（onAwaitPaint 接上、不补排版、newWebView 藏在容器里——显示过或在后台打开的）：newWebView 先放在
+    ///    屏幕上还露着的那个（换下去的；上一次切换还在等时是那次盖着的）的紧下面，露着的那个先不藏起，等 newWebView 画好或到
+    ///    paintWaitLimit 再放到最上面、藏起它（awaitPaint(of:under:)）。这期间显示的页面、网页视图、键盘焦点都已经是新的。
+    ///    又切换了：不再等那一次，露着的那个还是露着的，接着盖到这一次的换上来的画好（换回它自己就直接换上，不用等）。
+    ///    补排版有自己盖着的那块，不等；之前还露着的这时就藏起。
     /// 5. 显示的页面换成 p，p 的遮挡（applyCover，不重新开始，计时还是它自己开始时排下的）和提示（applyNotice）投上来。
     ///    换下去的页面的遮挡、提示、颜色等待都留在它自己的状态里；它之后的事件和迟到的回调只改它自己的状态，不动窗口。
     /// 6. 颜色（D4）：见 showPageColor(of:)。
@@ -1278,13 +1296,39 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
             // 先把还没做的排版做完，离开时的大小才是它现在真正的大小，现在的容器大小也是真的。
             webContainer.layoutSubtreeIfNeeded()
             let old = webView, oldFill = webFill, leaveSize = old.frame.size
+            // 屏幕上此刻露在最上面的：上一次切换还在等换上来的画好时，是那次盖着的；不然就是 old。
+            let onTop = pendingSwap?.cover ?? old
+            pendingSwap = nil
             reason = catchUpReason(for: newWebView)
             if reason != nil { beforeCatchUp() }
-            putOnDisplay(newWebView)
+            let hiddenRecord = hiddenWebViews[ObjectIdentifier(newWebView)]
+            // under：换上来的先放在露着的紧下面（不藏），等它画好（waits）或补排版排好（beginCatchUp）再换上来。
+            // 要补排版的也这样（用户 11-28：盖页面底色看着像整块空白），只建窗口的测试（没接 onAwaitPaint）照原来盖底色。
+            let under = onAwaitPaint != nil && onTop !== newWebView && hiddenRecord != nil
+            let waits = under && reason == nil
+            // 诊断（切换时整块空白，11-28）：每次切换走哪条路、换上来的藏了多久。
+            let hiddenFor = hiddenRecord.map { "藏了 \(Int(Date().timeIntervalSince($0.since)))s" } ?? "没藏过（第一次显示）"
+            let path = waits ? "先在下面画好再换上"
+                : under ? "在下面补排版再换上"
+                : reason != nil ? "补排版"
+                : onAwaitPaint == nil ? "直接换上（没接等待）"
+                : onTop === newWebView ? "直接换上（它就露在最上面）"
+                : "直接换上"
+            // 只在接了等待时写（正式运行）：只建窗口的测试按原来的日志核对。
+            if onAwaitPaint != nil { diagnostics.log("window", "切换：\(path)，\(hiddenFor)") }
+            putOnDisplay(newWebView, under: under ? onTop : nil)
             // 要在藏起旧网页之前交：藏起含第一响应者的视图时 AppKit 会把焦点交给别处。
             window?.makeFirstResponder(newWebView)
             hideInContainer(old, fill: oldFill, size: leaveSize,
-                            laidOut: outgoingLaidOut ? LaidOut(size: leaveSize, zoom: old.pageZoom) : nil)
+                            laidOut: outgoingLaidOut ? LaidOut(size: leaveSize, zoom: old.pageZoom) : nil,
+                            keepsShowing: under && onTop === old)
+            if onTop !== old, onTop !== newWebView, !under { hideAfterSwap(onTop) }
+            if waits {
+                awaitPaint(of: newWebView, under: onTop)
+            } else if under {
+                // 补排版排好（或到时限、先结束）时换上来（finishCatchUp），见 beginCatchUp。
+                pendingSwap = PendingSwap(incoming: newWebView, cover: onTop)
+            }
         }
         page = p
         applyCover(p)
@@ -1331,16 +1375,26 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
 
     /// 开始补排版：盖上那块，排下时限，再让网页按现在的容器大小排版。只在 display 的最后一步调用（那时页面颜色已经定了）。
     private func beginCatchUp(_ reason: String, laidOut: @escaping @MainActor () -> Void) {
-        guard let prepare = onPrepareLayout, let container = webContainer.superview else { return laidOut() }
-        let cover = FrozenPageView()
-        cover.fill = window?.backgroundColor ?? .windowBackgroundColor
-        cover.setAccessibilityElement(false)
-        cover.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(cover, positioned: .above, relativeTo: webContainer)
-        NSLayoutConstraint.activate(Self.fill(cover, in: webContainer))
-        let change = CatchUp(cover: cover, laidOut: laidOut)
+        guard let prepare = onPrepareLayout, let container = webContainer.superview else {
+            finishPendingSwap()
+            return laidOut()
+        }
+        // 换上来的已经在露着的页面下面（display 的 under）：不盖底色，排好再换上来（finishCatchUp）。
+        let change: CatchUp
+        if let swap = pendingSwap, swap.incoming === webView {
+            change = CatchUp(cover: nil, swap: swap, laidOut: laidOut)
+            diagnostics.log("window", "补排版：\(reason)，在露着的页面下面排好再换上")
+        } else {
+            let cover = FrozenPageView()
+            cover.fill = window?.backgroundColor ?? .windowBackgroundColor
+            cover.setAccessibilityElement(false)
+            cover.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(cover, positioned: .above, relativeTo: webContainer)
+            NSLayoutConstraint.activate(Self.fill(cover, in: webContainer))
+            change = CatchUp(cover: cover, swap: nil, laidOut: laidOut)
+            diagnostics.log("window", "补排版：\(reason)，盖上页面底色等网页排好")
+        }
         catchUp = change
-        diagnostics.log("window", "补排版：\(reason)，盖上页面底色等网页排好")
         // 换上来的网页视图马上变成现在的大小（不等下一轮排版），网页早一点知道新大小。
         container.layoutSubtreeIfNeeded()
         DispatchQueue.main.asyncAfter(deadline: .now() + layoutWaitLimit) { [weak self, weak change] in
@@ -1359,6 +1413,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// 没有在补排版时什么都不做。
     private func finishCatchUp(_ outcome: String) {
         guard let change = endCatchUp(outcome) else { return }
+        if let swap = change.swap { finishSwap(swap) }
         change.laidOut()
     }
 
@@ -1370,7 +1425,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     private func endCatchUp(_ outcome: String) -> CatchUp? {
         guard let change = catchUp else { return nil }
         catchUp = nil
-        change.cover.removeFromSuperview()
+        change.cover?.removeFromSuperview()
         diagnostics.log("window", "补排版结束：\(outcome)（\(Int(Date().timeIntervalSince(change.started) * 1000))ms）")
         return change
     }
@@ -1420,7 +1475,8 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// 让 newWebView 成为窗口显示的网页视图：放进容器（藏在里面的先去掉固定大小的约束）铺满、显示出来，
     /// ChatWindow.webView（Esc 判断）和页面底色观察跟着换（先停掉旧的，旧网页之后报什么都不起作用）。
     /// 不碰键盘焦点和换下去的网页视图（它还铺满、还显示着），由调用方处理。
-    private func putOnDisplay(_ newWebView: WKWebView) {
+    /// cover：先不放到最上面，放在 cover 的紧下面（先在下面画好再换上来，见 display 第 4 步；cover 已经在容器里）。
+    private func putOnDisplay(_ newWebView: WKWebView, under cover: WKWebView? = nil) {
         backgroundObservation?.invalidate()
         backgroundObservation = nil
         if let hidden = hiddenWebViews.removeValue(forKey: ObjectIdentifier(newWebView)) {
@@ -1429,13 +1485,9 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         if newWebView.superview !== webContainer {
             newWebView.translatesAutoresizingMaskIntoConstraints = false
             webContainer.addSubview(newWebView)
-        } else if webContainer.subviews.last !== newWebView {
+        } else {
             // 已经在容器里的（藏着的、在下面渲染的）放到最上面：还在下面渲染的别的网页视图要在它下面。
-            // 用 sortSubviews 改顺序，不拿出来再放进去（网页视图离开窗口再回来，WebKit 会当作换了窗口）。
-            webContainer.sortSubviews({ a, b, context in
-                let top = Unmanaged<NSView>.fromOpaque(context!).takeUnretainedValue()
-                return a === top ? .orderedDescending : b === top ? .orderedAscending : .orderedSame
-            }, context: Unmanaged.passUnretained(newWebView as NSView).toOpaque())
+            bringToTop(cover.map { [newWebView, $0] } ?? [newWebView])
         }
         let fill = Self.fill(newWebView, in: webContainer)
         NSLayoutConstraint.activate(fill)
@@ -1451,8 +1503,9 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// laidOut 是这一页的排版大小（每页一份，3.5）：离开时排好版的大小和缩放；离开时还没排好（正在切模式或补排版）是 nil。
     /// 再显示时拿它和那时的容器大小、缩放比，决定要不要先盖住补排版（catchUpReason(for:)）。
     /// behind：不藏起，留在显示着的网页视图下面渲染（只给在后台打开的，见 addBackgroundWebView(_:)）。
+    /// keepsShowing：先不藏起，还盖在换上来的上面，等它画好（awaitPaint(of:under:)）再藏起。记录和藏着的一样。
     private func hideInContainer(_ view: WKWebView, fill: [NSLayoutConstraint], size: NSSize, laidOut: LaidOut?,
-                                 behind: Bool = false) {
+                                 behind: Bool = false, keepsShowing: Bool = false) {
         NSLayoutConstraint.deactivate(fill)
         let fixed = [view.topAnchor.constraint(equalTo: webContainer.topAnchor),
                      view.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor),
@@ -1460,7 +1513,66 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
                      view.heightAnchor.constraint(equalToConstant: size.height)]
         NSLayoutConstraint.activate(fixed)
         hiddenWebViews[ObjectIdentifier(view)] = HiddenWebView(fixed: fixed, laidOut: laidOut, rendersBehind: behind)
-        view.isHidden = !behind
+        view.isHidden = !(behind || keepsShowing)
+    }
+
+    /// 容器里的网页视图改顺序：top 依次放到最上面（最后一个在最上），别的都在它们下面（彼此的先后不管：都看不见）。
+    /// 已经是这样就不动。用 sortSubviews 改顺序，不拿出来再放进去（网页视图离开窗口再回来，WebKit 会当作换了窗口）。
+    private func bringToTop(_ top: [NSView]) {
+        guard !webContainer.subviews.suffix(top.count).elementsEqual(top, by: ===) else { return }
+        let order = SubviewOrder(top)
+        withExtendedLifetime(order) {
+            webContainer.sortSubviews({ a, b, context in
+                let order = Unmanaged<SubviewOrder>.fromOpaque(context!).takeUnretainedValue()
+                let ra = order.rank(a), rb = order.rank(b)
+                return ra < rb ? .orderedAscending : ra > rb ? .orderedDescending : .orderedSame
+            }, context: Unmanaged.passUnretained(order).toOpaque())
+        }
+    }
+
+    // MARK: - 先在下面画好再换上来（切换标签页时）
+
+    /// 开始等换上来的 view 画好：它已经在 cover（屏幕上还露着的那个）的紧下面、不藏着（display 第 4 步）。
+    /// 画好（onAwaitPaint 回调）或到 paintWaitLimit（写一行）时结束（finishSwap）。每一次是一个新对象，回调到点时不是
+    /// pendingSwap 这一次（又切换了、先结束了）就什么都不做。
+    private func awaitPaint(of view: WKWebView, under cover: WKWebView) {
+        guard let wait = onAwaitPaint else { return }
+        let swap = PendingSwap(incoming: view, cover: cover)
+        pendingSwap = swap
+        let limit = paintWaitLimit
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self, weak swap] in
+            MainActor.assumeIsolated {
+                guard let self, let swap, self.pendingSwap === swap else { return }
+                self.diagnostics.log("window", "切换：换上来的网页 \(Int(limit * 1000))ms 内没画好，照样换上")
+                self.finishSwap(swap)
+            }
+        }
+        wait(view) { [weak self, weak swap] in
+            guard let self, let swap else { return }
+            if self.pendingSwap === swap {
+                self.diagnostics.log("window", "切换：换上来的网页画好 \(Int(Date().timeIntervalSince(swap.started) * 1000))ms")
+            }
+            self.finishSwap(swap)
+        }
+    }
+
+    /// 结束这一次等待：换上来的放到最上面，盖着的藏起（hideAfterSwap）。不是进行中的那一次：什么都不做。
+    private func finishSwap(_ swap: PendingSwap) {
+        guard pendingSwap === swap else { return }
+        pendingSwap = nil
+        if webView === swap.incoming { bringToTop([swap.incoming]) }
+        hideAfterSwap(swap.cover)
+    }
+
+    /// 进行中的等待马上结束（窗口要隐藏、变大小、换网页视图、盖着的那个要拿出来）：和画好了一样换上来，不写日志。
+    private func finishPendingSwap() {
+        if let swap = pendingSwap { finishSwap(swap) }
+    }
+
+    /// 换下去、一直露着盖在换上来的上面的 view 这时藏起：它还藏在容器里（没有再显示、没拿出来）并且不在下面渲染
+    private func hideAfterSwap(_ view: WKWebView) {
+        guard view !== webView, let hidden = hiddenWebViews[ObjectIdentifier(view)], !hidden.rendersBehind else { return }
+        view.isHidden = true
     }
 
     /// 在后台打开的标签页（⌘ 点击链接，ChatTabs.openLink(_:from:_:)）还没加载、从没显示过的网页视图 view：放进容器，
@@ -1513,6 +1625,8 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// addBackgroundWebView(_:)）就拿出来，窗口不再持有它，标签页放手后它就能释放。从没显示过、也不是在后台打开的不在容器里；
     /// 显示着的那个不算藏着（关闭显示着的标签页时 ChatTabs.closeTab(_:) 先换上邻居，它就藏进了容器）：什么都不做。
     func removeHiddenWebView(_ view: WKWebView) {
+        // 它还盖在换上来的上面（关闭显示着的标签页时 closeTab 先换上邻居、马上收尾）：先结束等待，换上来的放到最上面。
+        if pendingSwap?.cover === view { finishPendingSwap() }
         guard let hidden = hiddenWebViews.removeValue(forKey: ObjectIdentifier(view)) else { return }
         NSLayoutConstraint.deactivate(hidden.fixed)
         view.removeFromSuperview()
@@ -1541,6 +1655,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         guard newWebView !== webView else { return }
         finishLayoutChange(animated: false)
         finishCatchUp("换网页视图")
+        finishPendingSwap()
         let settled = pageStateIsSettled
         if !settled {
             diagnostics.log("window", "换网页视图时页面加载状态还没停下来：状态仍按窗口一份算，可能不属于新网页")
@@ -1580,6 +1695,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     func beginLayoutChangeForTesting(to frame: NSRect) {
         guard onSnapshotPage != nil, onPrepareLayout != nil else { return }
         finishCatchUp("显示窗口或切模式")
+        finishPendingSwap()
         onWillChangeLayout?()
         guard let change = beginLayoutChange() else { return }
         change.frame = frame
@@ -1870,6 +1986,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         if resizingByHand {
             finishLayoutChange(animated: false)
             finishCatchUp("拖边")
+            finishPendingSwap()
         }
         dragStartedInQuick = mode == .quick && resizingByHand
         if resizingByHand { onWillChangeLayout?() }
@@ -1939,14 +2056,43 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
 /// 一次进行中的补排版（切换标签页时换上来的网页视图按现在的大小排版）：盖着网页的那块、开始的时刻，和排好时要调用的 laidOut。
 @MainActor private final class CatchUp {
     let started = Date()
-    /// 盖着网页的那块：窗口此刻的页面底色，没有图片。
-    let cover: FrozenPageView
+    /// 盖着网页的那块：窗口此刻的页面底色，没有图片。在露着的页面下面排版时（swap）没有。
+    let cover: FrozenPageView?
+    /// 在露着的页面下面排版：排好（或到时限、被先结束）时换上来。作废时不动它（下一次切换接着用它盖着的）。
+    let swap: PendingSwap?
     /// 排好（或到时限、被先结束）时调用一次；作废时（又换了显示的页面）不调用。
     let laidOut: @MainActor () -> Void
 
-    init(cover: FrozenPageView, laidOut: @escaping @MainActor () -> Void) {
+    init(cover: FrozenPageView?, swap: PendingSwap?, laidOut: @escaping @MainActor () -> Void) {
         self.cover = cover
+        self.swap = swap
         self.laidOut = laidOut
+    }
+}
+
+/// 一次进行中的“先在下面画好再换上来”：换上来的网页视图（已经是显示着的那个，放在 cover 紧下面），
+/// 和还盖在它上面的那个（换下去的，屏幕上还露着）。
+@MainActor private final class PendingSwap {
+    let incoming: WKWebView
+    let cover: WKWebView
+    let started = Date()
+
+    init(incoming: WKWebView, cover: WKWebView) {
+        self.incoming = incoming
+        self.cover = cover
+    }
+}
+
+/// bringToTop(_:) 排顺序用：top 里越靠后越在上面，别的都在它们下面。
+private final class SubviewOrder {
+    let top: [NSView]
+
+    init(_ top: [NSView]) {
+        self.top = top
+    }
+
+    func rank(_ view: NSView) -> Int {
+        top.firstIndex { $0 === view } ?? -1
     }
 }
 
@@ -1955,6 +2101,8 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
 private struct HiddenWebView {
     let fixed: [NSLayoutConstraint]
     let laidOut: LaidOut?
+    /// 藏起（换下去）的时刻：切换时写日志用（藏了多久）。
+    let since = Date()
     var rendersBehind = false
 }
 

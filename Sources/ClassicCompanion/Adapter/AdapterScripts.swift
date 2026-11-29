@@ -26,6 +26,12 @@ enum AdapterScripts {
              height: scroll ? scroll.max : -1 };
     """
 
+    /// 画好下一帧（两次 requestAnimationFrame）就返回。切换标签页时等换上来的网页画好（WebRuntime.awaitPaint(of:_:)）。
+    static let paintedScript = """
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return 0;
+    """
+
     /// 共享的选择器定义（每个脚本开头拼接）
     static let selectors = """
     // 每项为候选列表，按优先级排列；不依赖单一选择器。

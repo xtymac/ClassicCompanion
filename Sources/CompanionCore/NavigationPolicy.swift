@@ -63,6 +63,13 @@ public enum NavigationPolicy {
         return tld.allSatisfy { part in (2...3).contains(part.count) && part.allSatisfy { $0.isASCII && $0.isLetter } }
     }
 
+    /// 是否为主站首页（新对话页，路径 / 或空），https、主站域名。query 和 fragment 不看。标签栏显示“新聊天”用（TabBarRules）。
+    public static func isNewChatPage(_ url: URL?) -> Bool {
+        guard let url, url.scheme?.lowercased() == "https",
+              let host = url.host?.lowercased(), chatHosts.contains(host) else { return false }
+        return url.path.isEmpty || url.path == "/"
+    }
+
     /// 是否为聊天页面：主站的首页（新对话，路径 /）、对话（/c/<id>）和 GPT（/g/<gpt>、/g/<gpt>/c/<id>）。
     /// 就是 Redactor 单独列出的那几类路径；主站的其他路径（例如 /pricing、/auth/login）、认证页面、
     /// 其他网站和 about:、data: 页面都不是。和 restorableConversationURL、适配器的 onChatPage 一样只认 https 和主站域名。

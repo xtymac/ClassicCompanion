@@ -567,7 +567,15 @@ final class ChatTabs {
     /// 路径变了：这一页还没放回的阅读位置按连续性规则再看一遍（readingPageChanged(_:)，选没选中都一样）。
     private func urlChanged(_ url: URL?, for tab: ChatTab) {
         guard tracksPage(of: tab) else { return }
+        let wasNewChat = NavigationPolicy.isNewChatPage(tab.url)
         tab.url = url
+        // 标签上的标题（TabBarRules.displayTitle）：进新对话页时记下那时的网页标题（ChatGPT 不改它），之后还等于它就显示“新聊天”。
+        if NavigationPolicy.isNewChatPage(url) {
+            if !wasNewChat { tab.titleOnNewChat = tab.title }
+        } else if NavigationPolicy.conversationID(url) == nil {
+            tab.titleOnNewChat = nil
+        }
+        refreshTabBar()
         // 等对话内容时网页离开了要打开的那段对话（跳到登录页、对话没了回到首页）：遮挡马上撤，不等时限。
         if let url, tab.page.isCovered, tab.page.coverAwaitsContent,
            NavigationPolicy.conversationID(url) != NavigationPolicy.conversationID(tab.openedURL) {
@@ -603,6 +611,7 @@ final class ChatTabs {
     /// 标题是对话内容（计划：只显示在标签栏上）：这里不写日志、不写诊断，也不给窗口当标题（窗口标题一直是 “Classic Companion”）。
     private func titleChanged(_ title: String?, isLoading: Bool, for tab: ChatTab) {
         guard tracksPage(of: tab) else { return }
+        if title != tab.titleOnNewChat { tab.titleOnNewChat = nil }
         tab.title = title
         tab.isLoading = isLoading
         refreshTabBar()
@@ -618,7 +627,9 @@ final class ChatTabs {
         let state = TabMenuRules.State(scope: .chatWindow, launchScreenUp: isLaunchScreenUp, atLimit: list.isFull,
                                        tabCount: tabs.count)
         let items = tabs.map { tab in
-            TabBarModel.Item(id: tab.id, title: TabBarRules.displayTitle(pageTitle: tab.title, isLoading: tab.isLoading),
+            TabBarModel.Item(id: tab.id, title: TabBarRules.displayTitle(pageTitle: tab.title, isLoading: tab.isLoading,
+                                                                         onNewChatPage: NavigationPolicy.isNewChatPage(tab.url),
+                                                                         staleTitle: tab.titleOnNewChat),
                              isSelected: tab.id == list.selected)
         }
         tabBar.update(items: items, newTabButton: TabBarRules.newTabButton(in: state))

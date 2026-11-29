@@ -121,6 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         windowController.historyPage = { [weak self] in self?.historyPage(eventWindow: self?.windowController?.window) }
         windowController.onWillShow = { [weak self] mode in self?.toolbarState.quick = mode == .quick }
         windowController.onDidMiniaturize = { [weak self] in self?.releaseForegroundIfWindowless() }
+        // 切换标签页时换上来的网页先在下面画好再换上来（见 ChatWindowController.onAwaitPaint）。
+        windowController.onAwaitPaint = { view, done in WebRuntime.awaitPaint(of: view, done) }
 
         // 窗口的回调里对选中的标签页做的（提示里的“重新加载”、窗口显示后、排版变化前后的阅读位置、切模式时的快照和排版）
         // 和网页运行时的回调（地址变化、Esc、加载完成、加载失败、提示变化、提交）接到窗口上，
