@@ -395,6 +395,64 @@ final class PageTests: XCTestCase {
         ])
     }
 
+    /// 用户 2026-11-27：编辑以前发的消息时编辑框太小。ChatGPT 把它的滚动层限制在窗口高度的 25%，这里放到一半。
+    /// 结构按 2026-11-24 实测：滚动层是 contenteditable 外面那层 role=presentation，底部输入框的 form 带 data-chatgpt-composer。
+    func testTheMessageEditBoxIsTallerAndTheComposerIsNot() async throws {
+        let box = { (id: String) in
+            "<div id=\"\(id)\" role=\"presentation\" style=\"max-height:100px;overflow-y:auto\">"
+                + "<div contenteditable=\"true\" role=\"textbox\" style=\"height:900px\">x</div></div>"
+        }
+        let web = try await page("""
+            <html><body style="margin:0"><main><div data-turn-key="t1"><form>\(box("edit"))</form></div>
+            <div role="dialog"><form>\(box("dialog"))</form></div>
+            <form data-chatgpt-composer>\(box("composer"))</form></main></body></html>
+            """)
+        let ids = "['edit', 'dialog', 'composer']"
+        let heights = ids + ".map(id => document.getElementById(id).clientHeight)"
+        _ = try await js(web, AdapterScripts.escapeUserScript + "\n0")
+        // 没碰编辑框之前不改；光标或指针到过之后只有消息编辑框变高。
+        let before = try await js(web, heights) as? [Int]
+        XCTAssertEqual(before, [100, 100, 100])
+        _ = try await js(web, ids + ".forEach(id => { const f = document.querySelector('#' + id + ' [contenteditable]');"
+            + " f.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); f.focus(); }); 0")
+        let taller = try await js(web, heights) as? [Int]
+        XCTAssertEqual(taller, [260, 100, 100])
+        _ = try await js(web, "window.__ccRemoveEscape(); 0")
+        let removed = try await js(web, heights) as? [Int]
+        XCTAssertEqual(removed, [100, 100, 100])
+    }
+
+    /// 用户 2026-11-27：变高后编辑框上半截压在页头下面，要自己找，而且滚到编辑框顶后也滚不上去。
+    /// 变高后把上边露出来；上边还被挡着时，滚到编辑框顶的滚轮交给整页。
+    func testTheTallerEditBoxShowsItsTopBelowTheHeader() async throws {
+        let web = try await page("""
+            <html><body style="margin:0"><main><div id="scroll" style="height:400px;overflow-y:auto">
+            <div style="position:sticky;top:0;height:60px;background:#fff;z-index:1">title</div>
+            <p style="height:600px;margin:0">earlier</p>
+            <div data-turn-key="t1"><form><div id="box" role="presentation" style="max-height:100px;overflow-y:auto">
+            <div id="edit" contenteditable="true" role="textbox" style="height:900px">draft</div></div></form></div>
+            <p style="height:600px;margin:0">later</p></div>
+            <form data-chatgpt-composer><div contenteditable="true" role="textbox">x</div></form></main></body></html>
+            """)
+        _ = try await js(web, AdapterScripts.escapeUserScript + "\n0")
+        // 编辑框上边在页头下面 40 像素处被挡住。
+        _ = try await js(web, "document.getElementById('scroll').scrollTop = 640; document.getElementById('edit').focus(); 0")
+        try await Task.sleep(for: .milliseconds(500))
+        let top = try await js(web, "document.getElementById('box').getBoundingClientRect().top") as? Double
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(top), 60)
+        XCTAssertLessThan(try XCTUnwrap(top), 80)
+        let result = try await js(web, """
+            const s = document.getElementById('scroll'), edit = document.getElementById('edit');
+            const stopped = deltaY => !edit.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY }));
+            s.scrollTop = 640;
+            const covered = stopped(-100);
+            s.scrollTop = 600;
+            const shown = stopped(-100);
+            ({ covered, shown })
+            """) as? [String: Bool]
+        XCTAssertEqual(result, ["covered": false, "shown": true])
+    }
+
     /// 2026-11-24 实测：“编辑消息”按钮和点开后的编辑框在同一个 [data-turn-key] 里；按钮点完就从页面上拿掉了。
     private func caretFixture() async throws -> WKWebView {
         let web = try await page("""

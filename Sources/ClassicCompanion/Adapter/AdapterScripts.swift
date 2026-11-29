@@ -460,18 +460,67 @@ enum AdapterScripts {
         }
         return null;
       };
+      // 编辑框的上边（或下边）有多高被页头、底部输入框挡住或在窗口外。从那条边往里找第一个落在编辑框里的点。
+      const hiddenEdge = (box, top) => {
+        const r = box.getBoundingClientRect();
+        const x = r.left + Math.min(24, r.width / 2);
+        for (let d = 0; d < r.height; d += 4) {
+          const y = top ? r.top + d : r.bottom - 1 - d;
+          if (y < 0 || y >= innerHeight) continue;
+          const hit = document.elementFromPoint(x, y);
+          if (hit && box.contains(hit)) return d;
+        }
+        return r.height;
+      };
+      // 用户 2026-11-27：编辑框变高后，滚到编辑框顶，上面一截还压在页头下面，又滚不上去。
+      // 所以到头时只有这条边整个露着才拦；还被挡着就让整页接着滚，把它露出来。
       const keepWheel = e => {
         if (e.ctrlKey || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
         const box = editBox(editFieldNear(e.target));
         if (!box || !box.contains(e.target)) return;
-        const atEnd = e.deltaY < 0 ? box.scrollTop <= 0 : box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
-        if (atEnd && e.cancelable) e.preventDefault();
+        const up = e.deltaY < 0;
+        const atEnd = up ? box.scrollTop <= 0 : box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
+        if (atEnd && e.cancelable && hiddenEdge(box, up) <= 1) e.preventDefault();
       };
       const wheelOptions = { capture: true, passive: false };
       const near = { pointer: false, focus: isEditField(document.activeElement) };
       const watchWheel = () => window[near.pointer || near.focus ? 'addEventListener' : 'removeEventListener']('wheel', keepWheel, wheelOptions);
-      const editFocus = e => { near.focus = e.type === 'focusin' && isEditField(e.target); watchWheel(); };
-      const editHover = e => { near.pointer = !!editFieldNear(e.target); watchWheel(); };
+      // 用户 2026-11-27：编辑以前发的消息时编辑框太小。ChatGPT 把编辑框的滚动层（contenteditable 外面那层）限制在窗口高度的 25%，
+      // 光标或指针到了某条消息的编辑框上时，只给这一层放到 50%。底部输入框和弹窗里的不动。
+      // 不用全页 :has() 样式：0110 用了那条样式后长对话里网页白屏、新标签页也打不开（原因没确认，先避开）。
+      const grown = new Map();
+      const growTimers = [];
+      const reveal = box => {
+        if (!box.isConnected) return;
+        const hidden = hiddenEdge(box, true);
+        if (hidden <= 1 || hidden >= box.getBoundingClientRect().height) return;
+        for (let el = box.parentElement; el; el = el.parentElement) {
+          if (el.scrollHeight - el.clientHeight < 2) continue;
+          const oy = getComputedStyle(el).overflowY;
+          if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') { el.scrollTop -= hidden + 8; return; }
+        }
+        document.scrollingElement?.scrollBy(0, -(hidden + 8));
+      };
+      const grow = f => {
+        const box = f?.parentElement;
+        if (!box || grown.has(box) || !box.matches('[role="presentation"]')
+          || !box.closest('[data-turn-key] form:not([data-chatgpt-composer])')) return;
+        grown.set(box, [box.style.getPropertyValue('max-height'), box.style.getPropertyPriority('max-height')]);
+        box.style.setProperty('max-height', '50dvh', 'important');
+        // 用户 2026-11-27：变高以后编辑框上半截跑到页头下面，要自己找。变高后（和网页自己滚动之后）把上边露出来。
+        growTimers.push([cancelAnimationFrame, requestAnimationFrame(() => reveal(box))], [clearTimeout, setTimeout(() => reveal(box), 300)]);
+      };
+      const editFocus = e => {
+        near.focus = e.type === 'focusin' && isEditField(e.target);
+        if (near.focus) grow(e.target);
+        watchWheel();
+      };
+      const editHover = e => {
+        const f = editFieldNear(e.target);
+        near.pointer = !!f;
+        if (f) grow(f);
+        watchWheel();
+      };
       watchWheel();
       // 用户 2026-11-24：点“编辑消息”后光标没有进编辑框。原因没查清（Chrome 里网页自己会把光标放进去）。
       // 这里兜底：点了某条消息里的按钮之后，这条消息里出现了新的编辑框、而光标不在里面，就放进去，停在末尾。
@@ -643,6 +692,9 @@ enum AdapterScripts {
         window.removeEventListener('pagehide', releaseHold);
         near.pointer = near.focus = false; watchWheel();
         stopEditWatch();
+        grown.forEach(([v, p], box) => v ? box.style.setProperty('max-height', v, p) : box.style.removeProperty('max-height'));
+        grown.clear();
+        growTimers.splice(0).forEach(([cancel, id]) => cancel(id));
         delete window.__ccReadingHold;
         clearTimeout(resizeTimer);
         delete window.__ccRemoveEscape;
