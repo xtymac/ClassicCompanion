@@ -33,6 +33,9 @@ final class WebRuntime: NSObject {
     var onEscapeRequest: (() -> Void)?
     /// 地址、能否后退或前进变了（顶部返回箭头跟着变）。
     var onHistoryChange: (() -> Void)?
+    /// 这个网页视图的网页内容进程终止了：在照常重新加载之前调用。只有备用的新对话页（ChatTabs）接：它这时丢弃，不重新加载。
+    /// 关闭时断开。
+    var onContentProcessTerminated: (() -> Void)?
     /// 网页视图报的页面底色（underPageBackgroundColor）变了，参数是它此刻报的颜色。WebKit 只在颜色真的变了时报；
     /// 显示着的、藏着的网页视图都报。ChatTabs.wire(_:) 接到窗口，只用来让新标签页的遮挡在页面开始显示时就撤
     /// （ChatWindowController.pageDidReportColor(_:_:)）；顶部一条和窗口底色跟不跟页面颜色，仍是窗口自己观察显示着的网页视图。
@@ -646,6 +649,7 @@ final class WebRuntime: NSObject {
         onTitleChange = nil
         onOpenLinkInTab = nil
         onHistoryChange = nil
+        onContentProcessTerminated = nil
         observations.forEach { $0.invalidate() }
         observations = []
         pathMonitor?.cancel()
@@ -866,7 +870,12 @@ extension WebRuntime: WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard !isClosed, owns(webView) else { return }
         log("web", "网页内容进程终止，重新加载")
-        if webView === self.webView { reload() } else { webView.reload() }
+        if webView === self.webView {
+            onContentProcessTerminated?()
+            reload()
+        } else {
+            webView.reload()
+        }
     }
 }
 

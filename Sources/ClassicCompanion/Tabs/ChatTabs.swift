@@ -464,9 +464,9 @@ final class ChatTabs {
         holds(tab) || parked === tab
     }
 
-    /// 这组的标签页加上留着的那一个：改设置时它也跟着改，放回时和别的标签页一样。
+    /// 这组的标签页加上留着的那一个和备用的新对话页：改设置时它们也跟着改，放回、用上时和别的标签页一样。
     private var tabsAndParked: [ChatTab] {
-        parked.map { tabs + [$0] } ?? tabs
+        tabs + [parked, spare].compactMap { $0 }
     }
 
     /// 关闭 tab 时它记下的阅读位置都作废：留着等再显示的那一次（pendingReadingRestore）拿掉；排版中记下的（readingHolds 里
@@ -510,6 +510,8 @@ final class ChatTabs {
             if let tab, self.windowController.isRenderingBehind(webView) {
                 self.stopRenderingBehind(tab, after: self.backgroundRenderSettle, "加载完成后 \(String(format: "%g", self.backgroundRenderSettle)) 秒")
             }
+            // 这组里的页面加载完成、还没有备用的新对话页：过一会儿建一个（见“备用的新对话页”）。
+            if let tab, self.holds(tab) { self.spareMayBeNeeded() }
         }
         // 加载失败时结束启动画面。WebKit 不显示错误页：首次加载失败时窗口里没有页面，
         // 由 WebRuntime 自动重试（退避、限次、断网不发请求），窗口盖“无法连接”提示，⌘R 和提示里的按钮显式加载失败的地址
@@ -663,7 +665,7 @@ final class ChatTabs {
 
     /// 切换到标签页 tab：它成为选中的、窗口显示它。tab 已经是选中的、不在这组里（没加进来、关闭了、拿掉了）：什么都不做。
     /// 新增、重新打开标签页（newTab()、reopenClosedTab()）和 ⇧⌘ 点击在前台打开（openLink(_:from:_:)）经这里换上新的那一页；
-    /// 关闭显示着的标签页（closeTab(_:)）先经这里换上邻居；切换的键（⌃Tab ⌃⇧Tab ⇧⌘] ⇧⌘[ ⌘1–⌘4 ⌘9，handleKey(_:_:)）
+    /// 关闭显示着的标签页（closeTab(_:)）先经这里换上邻居；切换的键（⌃Tab ⌃⇧Tab ⇧⌘] ⇧⌘[ ⌘1–⌘9，handleKey(_:_:)）
     /// 和窗口菜单（selectNextTab()、selectPreviousTab()）直接经这里换。
     ///
     /// 顺序：
@@ -790,16 +792,33 @@ final class ChatTabs {
     ///    聚焦（窗口是 key 窗口才聚焦它，之前排着的作废）、记下可恢复的对话地址、阅读位置都由 select 照常做，这里不另外做。
     /// 6. 第一次有多个标签页的提示（offerSeveralTabsTip()）。
     /// 这条路和重新打开（reopenClosedTab()）共用（open(_:place:line:)），只有放在哪、加载什么、日志的说法不同。
+    ///
+    /// 备用的新对话页（keepsSpare，见“备用的新对话页”那一段）：第 2 步有能用的备用页就把它放进来（adoptSpare(_:)），
+    /// 不建新的、不再加载（第 4 步不做）；它还没加载完成时照第 3 步遮挡。之后过 spareDelayAfterUse 秒再备一个，
+    /// 并在新的那一页显示出来时写一行用没用上备用页、从按下到显示多久（reportShown(_:since:_:)）。
     @discardableResult
     func newTab(bringingWindowForward: Bool = false) -> ChatTab? {
-        open("新增", bringingWindowForward: bringingWindowForward,
-             place: { make in add(make).map { .fresh($0, url: nil) } }) { _ in "新增（现在 \(tabs.count) 个）" }
+        let requested = clock()
+        var how = ""
+        let tab = open("新增", bringingWindowForward: bringingWindowForward, place: { make in
+            let (ready, note) = takeSpare()
+            how = note
+            if let ready { return .spare(adoptSpare(ready)) }
+            return add(make).map { .fresh($0, url: nil) }
+        }) { _ in "新增（现在 \(tabs.count) 个）" }
+        if let tab, keepsSpare {
+            reportShown(tab, since: requested, how)
+            scheduleSpare(after: spareDelayAfterUse)
+        }
+        return tab
     }
 
     /// open(_:place:line:) 放进来的是哪种：新建的（要遮挡、加载 url；nil 是新对话页），还是原样放回的留着的那一个（不遮挡、不加载）。
     private enum Placed {
         case fresh(ChatTab, url: URL?)
         case kept(ChatTab)
+        /// 备用的新对话页放进来的：已经在加载或加载好了，不再加载；还没加载完成时照新建的遮挡。
+        case spare(ChatTab)
     }
 
     /// 新增（newTab()）和重新打开（reopenClosedTab()）共用的一条路，规则写在 newTab() 上：
@@ -848,6 +867,12 @@ final class ChatTabs {
             // 原样放回：不遮挡、不加载，直接切换过去。
             tab = kept
             log(tab, "tabs", line(tab))
+        case .spare(let ready):
+            // 备用页：不再加载。第一次加载还没完成就和新建的一样遮挡（加载的结果照常结束它）；加载完成的不遮挡，
+            // 切换时先在下面画好再换上来（它藏在窗口的容器里，ChatWindowController.display 第 4 步）。
+            tab = ready
+            log(tab, "tabs", line(tab))
+            if !tab.page.hasFinishedFirstLoad { windowController.beginNewTabCover(for: tab.page) }
         case .fresh(let fresh, let url):
             tab = fresh
             log(tab, "tabs", line(tab))
@@ -871,6 +896,167 @@ final class ChatTabs {
     func offerSeveralTabsTip() {
         guard tabs.count > 1, !tipRecord.severalTabsTipShown else { return }
         showHint(.severalTabs) { [weak self] in self?.tipRecord.severalTabsTipShown = true }
+    }
+
+    // MARK: - 备用的新对话页
+    //
+    // 用户 11-25：新增标签页（⌘T、⌘N 新对话、标签栏的 ＋、菜单）要等 ChatGPT 加载，不是马上出来。所以预先备好一个：
+    // - 什么：一个建好、在加载（或加载好）新对话页的标签页（spare），建法和别的标签页一样（makeTab：同一份设置、同一个网站数据，
+    //   登录状态一样），加载的是新对话用的同一个地址（WebRuntime.newChat()）。标识预先从列表领（TabList.reserveID()），
+    //   日志从第一行起带它的标签，但放进来之前都不写（Diagnostics.quiet）。
+    // - 放进来之前它不在这组里：不在 tabs 和 list.tabs 里、不在标签栏上、不算上限、不能留着和重新打开；地址、标题、提交只改它
+    //   自己的（urlChanged、titleChanged、mainFrameCommitted 看 tracksPage，它不算），不读媒体状态、不聚焦、不记阅读位置、
+    //   不看对话内容、不登记网络状态；它不是选中的，所以网页的对话框排着、弹窗不开、外部链接不交给浏览器。
+    //   它照样接好线（wire(_:)）：页面加载状态只改它自己的（窗口只在页面显示着时动），用上时就是对的。改设置时它也改（tabsAndParked）。
+    // - 放在哪：和 ⌘ 点击在后台打开的一样放进窗口的容器、在显示着的网页视图下面渲染（ChatWindowController.addBackgroundWebView(_:)），
+    //   加载完成后 backgroundRenderSettle 秒、或建好后 backgroundRenderLimit 秒藏起（stopRenderingBehind(_:after:_:)）。
+    // - 什么时候建：这组里有页面第一次加载完成、还没有备用页也没排着的，过 spareDelayAfterLaunch 秒（启动时不和第一页抢）；
+    //   用掉一个（新增标签页）后过 spareDelayAfterUse 秒。启动画面还在时不建（等它加载完成再说）。只有 keepsSpare 开着才建。
+    // - 新增标签页时（newTab()）：takeSpare() 看它能不能用（NewTabSpare.staleness：建了超过 spareMaxAge、地址不是新对话页——
+    //   跳到登录页、加载失败），不能用就丢弃、照原来新建；能用就放进来（adoptSpare(_:)），还在加载也用（总比从头加载快）。
+    //   网页内容进程终止时马上丢弃（不等用到）；建了 spareMaxAge 秒还没用就丢弃、另建一个。
+    // - 没有备用页（keepsSpare 关着、还没建好、刚用掉、刚丢弃）：和原来完全一样。
+    // - 只有新增标签页用它；重新打开（⇧⌘T）、⌘ 点击链接照原来。
+    // 内存紧张时丢掉它：应用里没有现成的内存压力通知，没做。
+
+    /// 预先备着的新对话页（最多一个），见上面。
+    private(set) var spare: ChatTab?
+    /// 它建好的时刻（clock()）。
+    private var spareCreated: Date?
+    /// 排着的建备用页（scheduleSpare(after:)）。
+    private var spareTask: Task<Void, Never>?
+    /// 备用页到 spareMaxAge 丢弃、另建一个的计时（scheduleSpareExpiry(_:)）。
+    private var spareExpiry: Task<Void, Never>?
+    /// 备不备用页。正式运行由 AppDelegate 打开；测试默认关着（别的测试看到的和原来一样），测这一段的打开。
+    var keepsSpare = false
+    /// 第一次加载完成后过多久建、用掉以后过多久再建、最多留多久（秒）。只有测试改它们。
+    var spareDelayAfterLaunch: TimeInterval = 5
+    var spareDelayAfterUse: TimeInterval = 3
+    var spareMaxAge: TimeInterval = NewTabSpare.maxAge
+    /// 现在的时刻。只有测试换它（备用页的年龄、新标签页显示用了多久）。
+    var clock: @MainActor () -> Date = { Date() }
+    /// 备用页的网页现在的地址：就是它的网页视图的 url（能不能用、放进来时记下的地址都看它）。只有测试换它：测试不真的加载。
+    var spareURL: @MainActor (ChatTab) -> URL? = { $0.runtime.webView.url }
+    /// 等新的那一页显示出来时隔多久看一次（reportShown(_:since:_:)）。只有测试改它。
+    var shownCheckInterval: TimeInterval = 0.02
+
+    /// 这组里有页面加载完成了（wire(_:) 的加载完成）：还没有备用页、也没排着，就过 spareDelayAfterLaunch 秒建一个。
+    private func spareMayBeNeeded() {
+        guard keepsSpare, spare == nil, spareTask == nil else { return }
+        scheduleSpare(after: spareDelayAfterLaunch)
+    }
+
+    /// delay 秒后建备用页（makeSpare()）。已经有了：什么都不做；已经排着的换成这一次。
+    private func scheduleSpare(after delay: TimeInterval) {
+        guard keepsSpare, spare == nil else { return }
+        spareTask?.cancel()
+        spareTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
+            guard !Task.isCancelled, let self else { return }
+            self.spareTask = nil
+            self.makeSpare()
+        }
+    }
+
+    /// 建备用页：预先领标识、不写日志，用 makeTab 建，接好线，放进窗口的容器在下面渲染，加载新对话页。
+    /// 不建的：keepsSpare 关着、已经有了、没有建法（不新增标签页的测试）、启动画面还在。
+    private func makeSpare() {
+        guard keepsSpare, spare == nil, let makeTab, !isLaunchScreenUp else { return }
+        let id = list.reserveID()
+        diagnostics.quiet(id)
+        let tab = makeTab(id)
+        precondition(tab.id == id, "备用页要用预先领的标识")
+        spare = tab
+        spareCreated = clock()
+        wire(tab)
+        tab.runtime.onContentProcessTerminated = { [weak self, weak tab] in
+            guard let self, let tab, self.spare === tab else { return }
+            self.discardSpare()
+        }
+        windowController.addBackgroundWebView(tab.runtime.webView)
+        tab.runtime.newChat()
+        stopRenderingBehind(tab, after: backgroundRenderLimit, "到时限（\(String(format: "%g", backgroundRenderLimit)) 秒）")
+        scheduleSpareExpiry(tab)
+    }
+
+    /// spareMaxAge 秒后备用页 tab 还没用掉：丢弃，过 spareDelayAfterUse 秒另建一个。
+    private func scheduleSpareExpiry(_ tab: ChatTab) {
+        spareExpiry?.cancel()
+        let age = spareMaxAge
+        spareExpiry = Task { [weak self, weak tab] in
+            try? await Task.sleep(for: .milliseconds(Int(age * 1000)))
+            guard !Task.isCancelled, let self, let tab, self.spare === tab else { return }
+            self.discardSpare()
+            self.scheduleSpare(after: self.spareDelayAfterUse)
+        }
+    }
+
+    /// 新增标签页要用备用页：能用就交出来（不再是备用页），不能用就丢弃。第二个是写进“新标签页显示”那一行的说法。
+    /// keepsSpare 关着：(nil, "")。
+    private func takeSpare() -> (ChatTab?, String) {
+        guard keepsSpare else { return (nil, "") }
+        guard let tab = spare, let created = spareCreated else { return (nil, "没有备用页") }
+        if let stale = NewTabSpare.staleness(age: clock().timeIntervalSince(created), url: spareURL(tab), maxAge: spareMaxAge) {
+            discardSpare()
+            return (nil, stale == .tooOld ? "备用页太旧，丢弃" : "备用页不在新对话页，丢弃")
+        }
+        spare = nil
+        spareCreated = nil
+        spareExpiry?.cancel()
+        spareExpiry = nil
+        return (tab, "用了备用页")
+    }
+
+    /// 把交出来的备用页 tab 放进这组（open(_:place:line:) 的 place 里调用，前面看过没到上限）：列表把它预先领的标识放在最右
+    /// （TabList.append(reserved:)），之后和新增的一样（adopt(_:_:)：放进 tabs、接线、登记网络状态、标签栏）。
+    /// 从这时起写它的日志；网页内容进程终止照平常重新加载。它放进来之前报的地址、标题没有记下：这时照它的网页视图现在的补上
+    /// （先地址后标题，和网页报的先后一样）。
+    private func adoptSpare(_ tab: ChatTab) -> ChatTab {
+        guard case .added(let id) = list.append(reserved: tab.id) else { preconditionFailure("上面看过没到上限") }
+        diagnostics.unquiet(id)
+        tab.runtime.onContentProcessTerminated = nil
+        let adopted = adopt(id) { _ in tab }
+        urlChanged(spareURL(adopted), for: adopted)
+        let web = adopted.runtime.webView
+        titleChanged(web.title, isLoading: web.isLoading, for: adopted)
+        return adopted
+    }
+
+    /// 丢弃备用页：和关闭标签页的收尾一样（运行时、适配器、页面状态关闭，网页视图从窗口里拿出来），标识作废。
+    /// 它不在这组里：不从列表拿掉、不记最近关闭、不从网络状态上去掉（没登记）、不告诉诊断它关闭了。不写日志（它一直不写）。
+    private func discardSpare() {
+        guard let tab = spare else { return }
+        spare = nil
+        spareCreated = nil
+        spareExpiry?.cancel()
+        spareExpiry = nil
+        list.dropReserved(tab.id)
+        tab.runtime.close()
+        tab.adapter.close()
+        windowController.pageClosed(tab.page)
+        windowController.removeHiddenWebView(tab.runtime.webView)
+    }
+
+    /// 新增的 tab 显示出来时（是选中的、没有遮挡、窗口没在等它画好、没在补排版）写一行“[tabs] 新标签页显示：how，
+    /// 从按下到显示 Nms”（带它的标签，没有地址和标题）。没显示出来就换走了、等了 30 秒还没显示：写一行说明。关闭了：不写。
+    private func reportShown(_ tab: ChatTab, since requested: Date, _ how: String) {
+        let interval = shownCheckInterval
+        Task { [weak self, weak tab] in
+            while true {
+                guard let self, let tab, self.holds(tab) else { return }
+                let elapsed = Int(self.clock().timeIntervalSince(requested) * 1000)
+                guard self.isSelected(tab) else {
+                    return self.log(tab, "tabs", "新标签页没显示出来就换走了：\(how)，\(elapsed)ms")
+                }
+                if !tab.page.isCovered, self.windowController.swapCoverView == nil, !self.windowController.isCatchingUp {
+                    return self.log(tab, "tabs", "新标签页显示：\(how)，从按下到显示 \(elapsed)ms")
+                }
+                if elapsed > 30_000 {
+                    return self.log(tab, "tabs", "新标签页 30 秒还没显示出来：\(how)")
+                }
+                try? await Task.sleep(for: .milliseconds(Int(interval * 1000)))
+            }
+        }
     }
 
     // MARK: - 重新打开最近关闭的标签页
@@ -1031,7 +1217,7 @@ final class ChatTabs {
     private func stopRenderingBehind(_ tab: ChatTab, after delay: TimeInterval, _ reason: String) {
         Task { [weak self, weak tab] in
             try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
-            guard let self, let tab, self.holds(tab),
+            guard let self, let tab, self.holds(tab) || self.spare === tab,
                   self.windowController.stopRenderingBehind(tab.runtime.webView) else { return }
             self.log(tab, "tabs", "后台打开的页面藏起：\(reason)")
         }
