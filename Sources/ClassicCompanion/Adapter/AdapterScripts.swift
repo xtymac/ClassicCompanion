@@ -643,6 +643,12 @@ enum AdapterScripts {
       };
       const focusMove = e => {
         if (kind(e.target) !== 'composer') return;
+        // 诊断（用户 11-28）：输入框失焦时告诉应用焦点去了哪一类，只发类型。
+        if (e.type === 'focusout') {
+          const to = e.relatedTarget, k = kind(to);
+          const type = !to ? 'blurToNone' : k === 'body' ? 'blurToBody' : /field|composer/.test(k) ? 'blurToField' : 'blurToOther';
+          try { window.webkit.messageHandlers.cc.postMessage({ type }); } catch (err) {}
+        }
         const entry = note({ t: now(), kind: e.type === 'focusin' ? 'c-focus' : 'c-blur', ...composerState() });
         if (e.type === 'focusin') setTimeout(() => { entry.later = composerState(); }, 100);
       };

@@ -117,7 +117,8 @@ final class WebRuntime: NSObject {
     var setMediaSuspended: @MainActor (WKWebView, Bool) -> Void = { _, _ in }
 
     /// 消息桥白名单
-    private static let allowedMessageTypes: Set<String> = Set(["escape", "readAloudStart", "composerTuck"])
+    private static let allowedMessageTypes: Set<String> = Set(["escape", "readAloudStart", "composerTuck",
+                                                                 "blurToNone", "blurToBody", "blurToField", "blurToOther"])
         .union(composerShowReasons.keys.map { "composerShow" + $0 })
     /// 滚动收起的输入框放出来的原因（页面脚本 autoHideUserScript 发的消息名的后半截），只用于日志。
     private static let composerShowReasons = ["Down": "往后读", "Bottom": "滚到底", "Edge": "鼠标到底边", "Typed": "按键", "App": "应用让它放出来"]
@@ -1363,6 +1364,10 @@ extension WebRuntime: WKScriptMessageHandler {
             log("page", "滚动收起输入框")
         case _ where type.hasPrefix("composerShow"):
             log("page", "输入框放出来：\(Self.composerShowReasons[String(type.dropFirst("composerShow".count))] ?? "")")
+        case "blurToNone", "blurToBody", "blurToField", "blurToOther":
+            // 诊断（用户 11-28：新标签页输入框失焦）：输入框失去焦点、焦点去了哪一类（不读正文、不写是哪个元素）。
+            let to = ["blurToNone": "离开网页或没有去处", "blurToBody": "页面本身", "blurToField": "别的输入框", "blurToOther": "别的元素"][type] ?? type
+            log("focus", "输入框失焦：\(to)")
         default:
             break
         }
