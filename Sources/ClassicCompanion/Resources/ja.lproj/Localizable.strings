@@ -113,6 +113,8 @@
 "settings.web.focus" = "表示したときに ChatGPT の入力欄にカーソルを置く";
 "settings.web.escape" = "通常のチャット中は Esc でウインドウを隠す";
 "settings.session.restore" = "起動時に最後に開いたチャットを再表示";
+"settings.scroll.smooth" = "マウスホイールでなめらかにスクロール";
+"settings.scroll.smooth.note" = "ホイール 1 目盛り分の移動を短い時間に分けて動かします。トラックパッドと Magic Mouse には影響しません。";
 "settings.assistive.allow" = "ほかのアプリに Web ページの内容の読み取りを許可";
 "settings.section.diagnostics" = "診断";
 "settings.diagnostics.open" = "診断を開く";

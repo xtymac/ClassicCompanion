@@ -29,7 +29,7 @@ enum SettingsPane: Int, CaseIterable {
         case .general: [[.appLanguage, .pageZoom, .wakeWindowMode], [.restoreLastConversation, .focusInputOnShow, .escapeHidesWindow],
                         [.automaticUpdateChecks]]
         case .shortcuts: [[.wakeShortcut, .modeShortcut]]
-        case .advanced: [[.webEnhancements], [.allowPageAccessibility], [.diagnostics]]
+        case .advanced: [[.webEnhancements], [.smoothWheelScrolling], [.allowPageAccessibility], [.diagnostics]]
         }
     }
 
@@ -46,7 +46,7 @@ private struct WakeModeChoice: Hashable {
 enum SettingsItem: CaseIterable {
     case appLanguage, pageZoom, wakeWindowMode, restoreLastConversation, focusInputOnShow, escapeHidesWindow, automaticUpdateChecks
     case wakeShortcut, modeShortcut
-    case webEnhancements, allowPageAccessibility, diagnostics
+    case webEnhancements, smoothWheelScrolling, allowPageAccessibility, diagnostics
 
     var storageKeys: [String] {
         switch self {
@@ -61,6 +61,7 @@ enum SettingsItem: CaseIterable {
         case .wakeShortcut: ["hotKeyCode", "hotKeyModifiers"]
         case .modeShortcut: ["modeKeyCode", "modeKeyModifiers"]
         case .webEnhancements: ["webEnhancements"]
+        case .smoothWheelScrolling: ["smoothWheelScrolling"]
         case .allowPageAccessibility: ["allowPageAccessibility"]
         case .diagnostics: []
         }
@@ -290,6 +291,11 @@ struct SettingsPaneView: View {
             Toggle(isOn: $settings.webEnhancements) {
                 Text(L10n.string("settings.web.enable"))
                 Text(L10n.string("settings.web.note"))
+            }
+        case .smoothWheelScrolling:
+            Toggle(isOn: $settings.smoothWheelScrolling) {
+                Text(L10n.string("settings.scroll.smooth"))
+                Text(L10n.string("settings.scroll.smooth.note"))
             }
         case .allowPageAccessibility:
             Toggle(isOn: $settings.allowPageAccessibility) {

@@ -113,6 +113,8 @@
 "settings.web.focus" = "唤醒后聚焦官方输入框";
 "settings.web.escape" = "普通聊天状态下 Esc 隐藏窗口";
 "settings.session.restore" = "启动时恢复最近访问的对话";
+"settings.scroll.smooth" = "鼠标滚轮平滑滚动";
+"settings.scroll.smooth.note" = "把滚轮每一格的距离分成一小段连续滚动。不影响触控板和妙控鼠标。";
 "settings.assistive.allow" = "允许其他应用读取网页内容";
 "settings.section.diagnostics" = "诊断";
 "settings.diagnostics.open" = "打开诊断";

@@ -30,7 +30,7 @@ final class SettingsPanesTests: XCTestCase {
                        [.appLanguage, .pageZoom, .wakeWindowMode, .restoreLastConversation, .focusInputOnShow,
                         .escapeHidesWindow, .automaticUpdateChecks])
         XCTAssertEqual(SettingsPane.shortcuts.items, [.wakeShortcut, .modeShortcut])
-        XCTAssertEqual(SettingsPane.advanced.items, [.webEnhancements, .allowPageAccessibility, .diagnostics])
+        XCTAssertEqual(SettingsPane.advanced.items, [.webEnhancements, .smoothWheelScrolling, .allowPageAccessibility, .diagnostics])
     }
 
     func testEverySettingAppearsOnExactlyOnePane() {
@@ -51,11 +51,12 @@ final class SettingsPanesTests: XCTestCase {
         settings.escapeHidesWindow = settings.escapeHidesWindow
         settings.restoreLastConversation = settings.restoreLastConversation
         settings.allowPageAccessibility = settings.allowPageAccessibility
+        settings.smoothWheelScrolling = settings.smoothWheelScrolling
         settings.pageZoom = settings.pageZoom
         settings.wakeWindowMode = settings.wakeWindowMode
         settings.lastConversationURL = URL(string: "https://chatgpt.com/c/test")
         let stored = Set(UserDefaults(suiteName: suite)!.persistentDomain(forName: suite)?.keys.map { $0 } ?? [])
-        XCTAssertEqual(stored.count, 13)
+        XCTAssertEqual(stored.count, 14)
         let placed = Set(SettingsItem.allCases.flatMap(\.storageKeys))
         // rateLevel：旧版自带朗读的语速，界面早已不显示，存储保留不动；lastConversationURL：应用自己记的最近对话。
         let notShown: Set<String> = ["rateLevel", "lastConversationURL"]
@@ -106,6 +107,7 @@ final class SettingsPanesTests: XCTestCase {
         XCTAssertTrue(settings.escapeHidesWindow)
         XCTAssertTrue(settings.restoreLastConversation)
         XCTAssertFalse(settings.allowPageAccessibility)
+        XCTAssertTrue(settings.smoothWheelScrolling)
         XCTAssertEqual(settings.pageZoom, PageZoom.actualSize)
         XCTAssertEqual(settings.hotKey, .standard)
         XCTAssertEqual(settings.modeKey, .modeStandard)
