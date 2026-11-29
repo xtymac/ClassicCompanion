@@ -572,4 +572,25 @@ final class TabKeyTests: XCTestCase {
         XCTAssertEqual(settings.hotKey, HotKeyCombo(keyCode: UInt32(kVK_ANSI_T), carbonModifiers: UInt32(cmdKey | shiftKey)))
         XCTAssertEqual(settings.modeKey, HotKeyCombo(keyCode: UInt32(kVK_Tab), carbonModifiers: UInt32(controlKey)))
     }
+
+    // MARK: - ⌘B 切换页面侧栏（用户 11-28）
+
+    /// 本窗口里的 ⌘B：交给 onToggleSidebar，吃掉；按住重复的吃掉但不再按；它说没按（网页增强关着等）就交给网页；
+    /// 别的窗口、带 ⇧ 的不管。
+    func testCommandBTogglesThePageSidebar() throws {
+        let rig = make()
+        var asked = 0
+        var answer = true
+        rig.controller.onToggleSidebar = { asked += 1; return answer }
+        XCTAssertTrue(try press(rig, "b", kVK_ANSI_B, .command))
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(try press(rig, "b", kVK_ANSI_B, .command, repeating: true))
+        XCTAssertEqual(asked, 1, "重复按键不再按")
+        XCTAssertFalse(try press(rig, "b", kVK_ANSI_B, [.command, .shift]))
+        XCTAssertFalse(try press(rig, "b", kVK_ANSI_B, .command, window: 999_999))
+        XCTAssertEqual(asked, 1)
+        answer = false
+        XCTAssertFalse(try press(rig, "b", kVK_ANSI_B, .command), "没按：交给网页")
+        XCTAssertEqual(asked, 2)
+    }
 }

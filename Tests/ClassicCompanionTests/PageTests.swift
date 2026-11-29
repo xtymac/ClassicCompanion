@@ -661,6 +661,49 @@ final class PageTests: XCTestCase {
         XCTAssertFalse(wide.contains("none"), "完整窗口不藏")
     }
 
+    /// 把网页视图拉到这么宽，等页面量到的宽度跟上（最多约 1 秒）。
+    private func widen(_ web: WKWebView, to width: CGFloat) async throws {
+        web.frame.size.width = width
+        for _ in 0..<50 {
+            if (try await js(web, "innerWidth") as? Int ?? 0) >= Int(width) - 10 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    // MARK: - ⌘B 切换页面的侧栏（用户 11-28，AdapterScripts.toggleSidebar）
+
+    // 2026-11-28 真实页面，收起状态下新加载（Chrome 里复现过）：只有左边一列图标（data-sidebar-destination），
+    // 面板和切换按钮都不在页面里。页面自己的快捷键 ⌘⇧S 能展开（Chrome 里脚本发的按键也有效）。
+    private let railOnlySidebar = """
+    <html><body><div id="app-shell-sidebar">
+    <nav><button data-sidebar-destination="builtin:home" aria-expanded="false"
+      onclick="document.body.dataset.home = 'clicked'">Home</button></nav>
+    </div><main><p>New chat</p></main>
+    <script>
+    addEventListener('keydown', e => {
+      if (!(e.metaKey && e.shiftKey && e.code === 'KeyS')) return;
+      e.preventDefault();
+      document.body.dataset.shortcut = +(document.body.dataset.shortcut || 0) + 1;
+      const panel = document.getElementById('panel');
+      if (panel) { panel.remove(); return; }
+      document.getElementById('app-shell-sidebar').insertAdjacentHTML('beforeend',
+        '<div id="panel"><button aria-label="Toggle sidebar" aria-controls="app-shell-sidebar" aria-expanded="true">S</button></div>');
+    });
+    </script></body></html>
+    """
+
+    /// ⌘B 的脚本：按页面自己的 ⌘⇧S，一次展开、再一次收起；焦点不动。
+    func testTheToggleScriptPressesThePageShortcut() async throws {
+        let web = try await page(railOnlySidebar)
+        try await widen(web, to: 1100)
+        _ = try await asyncJS(web, AdapterScripts.toggleSidebar)
+        let opened = try await js(web, "!!document.getElementById('panel')") as? Bool
+        XCTAssertEqual(opened, true)
+        _ = try await asyncJS(web, AdapterScripts.toggleSidebar)
+        let closed = try await js(web, "!!document.getElementById('panel')") as? Bool
+        XCTAssertEqual(closed, false)
+    }
+
     func testQuickHideCanBeInjectedTwiceAndRemoved() async throws {
         let web = try await page(chatHeader)
         _ = try await js(web, AdapterScripts.quickHideUserScript + "\n0")

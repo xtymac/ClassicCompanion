@@ -216,6 +216,8 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// 标签页的键（含 ⌘W，见 TabKeys）交给谁：ChatTabs.handleKey(_:_:)，ChatTabs 建好时接上。返回 true 表示处理了，按键吃掉。
     /// 没接上（只建窗口的测试）时这些键都照原来交给菜单和网页。
     var onTabKey: ((TabKeys.Match, TabKeys.Context) -> Bool)?
+    /// ⌘B 切换页面的侧栏（用户 11-28）。返回 true：按了，按键吃掉；false（网页增强关着等）：交给网页。nil：不处理。
+    var onToggleSidebar: (() -> Bool)?
     /// 有没有应用级的模态框（提示框等 runModal）。就是 NSApp.modalWindow；只有测试换它。
     var isAppModal: @MainActor () -> Bool = { NSApplication.shared.modalWindow != nil }
 
@@ -450,6 +452,15 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         // 用户设的切换键和它相同时只当切换键（historyShortcut 返回 nil）。
         if let history = historyShortcut(keyCode: press.keyCode, characters: press.characters, flags: press.flags) {
             return handleHistoryKey(history, isRepeat: press.isRepeat, windowNumber: press.windowNumber)
+        }
+        // ⌘B：切换页面的侧栏（替用户按页面自己的 ⌘⇧S）。只在本窗口（没有表单、没有模态框）、不是用户自己的键、不是重复按键时；
+        // 按字符认（和 ⌘W 一样跟着键盘布局）。小窗里也照样交给页面（窄排版下页面自己决定怎么显示）。
+        if press.isCommandB, inChatWindow, !isAppModal(), !userHotKeyTakes(press), let onToggleSidebar {
+            if press.isRepeat { return true }
+            if onToggleSidebar() {
+                diagnostics.log("keys", "⌘B 切换页面侧栏")
+                return true
+            }
         }
         return false
     }

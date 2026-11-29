@@ -51,6 +51,27 @@ final class NewTabSpareTabTests: XCTestCase {
         XCTAssertEqual(rig.tabs.tabBar.items.count, 1)
     }
 
+    // MARK: - 新标签页不动页面的侧栏（用户 11-29）
+
+    /// 新增标签页（用备用页、新建的，加载完成前后）都不碰页面的侧栏：侧栏收着还是展开是所有标签页共用的，
+    /// 一个标签页里展开别的也会跟着展开，还拖慢新标签页（用户 11-29 去掉了 11-27 加的自动展开）。
+    /// 现在去页面里切换侧栏的只有 ⌘B（onToggleSidebar）：新增标签页不叫它，也不写侧栏的日志。
+    func testANewTabLeavesThePageSidebarAlone() async throws {
+        let rig = make()
+        var toggled = 0
+        rig.controller.onToggleSidebar = { toggled += 1; return true }
+        let spare = try await rig.buildSpare()
+        spare.runtime.onMainFrameLoaded?()
+        let fromSpare = try XCTUnwrap(rig.tabs.newTab())
+        fromSpare.runtime.onMainFrameLoaded?()
+        rig.tabs.keepsSpare = false
+        let fresh = try XCTUnwrap(rig.tabs.newTab())
+        fresh.runtime.onMainFrameLoaded?()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(toggled, 0)
+        XCTAssertFalse(rig.lines.contains { $0.contains("侧栏") }, "\(rig.lines)")
+    }
+
     /// 新增标签页用备用页：不再建、不再加载；它放在最右、选中、窗口显示它；加载完成的不遮挡；地址补上；从这时起写它的日志；
     /// 写一行用了备用页；过一会儿再备一个。
     func testANewTabTakesTheLoadedSpare() async throws {
