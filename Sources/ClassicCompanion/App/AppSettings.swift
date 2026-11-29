@@ -84,6 +84,28 @@ final class AppSettings: ObservableObject {
         set { defaults.set(newValue?.absoluteString, forKey: "lastConversationURL") }
     }
 
+    /// 退出时开着的标签页（ChatTabs.savedTabs()，AppDelegate 退出时记下），下次启动放回（ChatTabs.restore(_:)）。
+    /// 只在本机的偏好设置里：每个标签页的对话路径（不含 query）和标签上的标题。没存过是空的。
+    var openTabs: SavedTabs {
+        get {
+            let list = defaults.array(forKey: "tabs.open") as? [[String: String]] ?? []
+            let tabs = list.compactMap { entry in
+                entry["url"].flatMap(URL.init(string:)).map { SavedTab(url: $0, title: entry["title"]) }
+            }
+            let selected = defaults.object(forKey: "tabs.openSelected") as? Int
+            return SavedTabs(tabs: tabs, selected: selected)
+        }
+        set {
+            defaults.set(newValue.tabs.map { tab in
+                var entry = ["url": tab.url.absoluteString]
+                if let title = tab.title { entry["title"] = title }
+                return entry
+            }, forKey: "tabs.open")
+            if let selected = newValue.selected { defaults.set(selected, forKey: "tabs.openSelected") }
+            else { defaults.removeObject(forKey: "tabs.openSelected") }
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.register(defaults: [

@@ -184,7 +184,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             diagnostics.log("app", "Phase 0 对照启动：直接 Full")
         }
 
-        let start = (settings.restoreLastConversation ? settings.lastConversationURL : nil) ?? WebRuntime.homeURL
+        // 放回上次退出时开着的标签页（“恢复上次对话”开着时）；放不回时照原来只恢复一个对话。
+        let restored = settings.restoreLastConversation ? chatTabs.restore(settings.openTabs) : nil
+        let start = restored ?? (settings.restoreLastConversation ? settings.lastConversationURL : nil) ?? WebRuntime.homeURL
         windowController.beginLaunchScreen()
         launchTab.runtime.load(start)
         // 首次显示放到下一轮 run loop，确保激活在应用完成启动之后发生
@@ -243,6 +245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func applicationWillTerminate(_ notification: Notification) {
         mediaTimer?.invalidate()
+        // 记下开着的标签页，下次启动放回（ChatTabs.restore(_:)）。关掉留着的那个不算。
+        settings.openTabs = chatTabs.savedTabs()
         // 关闭后留着的标签页（最多 60 秒）退出时马上释放，和到时间一样收尾。
         chatTabs.releaseParkedTab("应用退出")
         hotKey.unregister()

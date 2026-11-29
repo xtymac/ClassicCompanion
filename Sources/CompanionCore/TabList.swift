@@ -109,6 +109,14 @@ public struct TabList: Equatable, Sendable {
         return .added(insert(at: index + 1, select: false))
     }
 
+    /// 重启后恢复标签页（ChatTabs.restore(_:)）：放在 `target` 的紧左边，选中项不变。从左到右一个个放在同一个 `target` 左边，
+    /// 顺序就是放的顺序。已到上限时是 `.atCapacity`；`target` 不在列表里时是 nil，列表都不变。
+    public mutating func insert(leftOf target: TabID) -> AddResult? {
+        guard let index = tabs.firstIndex(of: target) else { return nil }
+        guard !isFull else { return .atCapacity }
+        return .added(insert(at: index, select: false))
+    }
+
     private mutating func insert(at index: Int, select: Bool) -> TabID {
         let id = TabID(rawValue: nextID)
         nextID += 1
