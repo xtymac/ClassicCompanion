@@ -72,6 +72,7 @@ This build is signed with Developer ID and notarized by Apple. The first time yo
 16. Each tab is a full ChatGPT page of its own and uses a lot of memory: about 700 MB per tab, measured on one Mac.
 17. File > Restart Audio stops the sound in every tab, not only the current one.
 18. In long conversations, scrolling quickly may show a brief bounce or a blank area. The ChatGPT page keeps only a few turns of the conversation loaded and rebuilds the others as they come back into view, and the text of an answer can appear a moment after its turn. Scrolling more slowly reduces this. With a wheel mouse, keeping Settings > Advanced > “Smooth scrolling with a mouse wheel” turned on also reduces it.
+19. If the network drops for longer than about 20 seconds during Read Aloud (roughly what the page has already buffered), the reading stops and doesn’t continue when the network comes back. This is the same in the current tab and in a tab you switched away from. Click Read Aloud again. Tested only with a simulated network stall on the test Mac, not by turning Wi‑Fi off.
 
 ## Feedback
 

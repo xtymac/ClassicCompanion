@@ -138,6 +138,26 @@ final class TabSwitchPaintTests: XCTestCase {
         XCTAssertEqual(showing, [1])
     }
 
+    /// 盖着的那一页在播放声音、留在下面渲染（keepRenderingBehind，ChatTabs 在 display 之后调用）：画好时换上来的到最上面，
+    /// 它不藏起、在下面。不再留在下面（stopRenderingBehind）时藏起。等着的时候就不再留：照样盖到画好，再藏起。
+    func testACoverKeptForAudioStaysBelowAfterTheSwap() throws {
+        display(1)
+        XCTAssertTrue(controller.keepRenderingBehind(views[0]))
+        paints[0].1()
+        XCTAssertEqual(showing, [0, 1])
+        XCTAssertTrue(container.subviews.last === views[1])
+        XCTAssertTrue(controller.stopRenderingBehind(views[0]))
+        XCTAssertEqual(showing, [1])
+
+        display(2)
+        XCTAssertTrue(controller.keepRenderingBehind(views[1]))
+        XCTAssertTrue(controller.stopRenderingBehind(views[1]))
+        XCTAssertEqual(showing, [2, 1], "还盖着，等画好")
+        paints[1].1()
+        XCTAssertEqual(showing, [2])
+        XCTAssertFalse(controller.keepRenderingBehind(views[2]), "显示着的不算")
+    }
+
     /// 没接等待（只建窗口的测试、原来的做法）：马上换。
     func testWithoutThePaintHookTheSwapIsImmediate() throws {
         controller.onAwaitPaint = nil

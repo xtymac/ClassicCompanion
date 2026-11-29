@@ -29,6 +29,20 @@ final class MediaProcessTests: XCTestCase {
         }
     }
 
+    /// 媒体进程有没有声音输出（MediaProcessAudio）：列表读不出来 nil；读到了但没有这个 pid 是没有输出；
+    /// 有这个 pid 就看它自己的那一项（读不出来 nil）。只测规则，不读 CoreAudio。
+    func testMediaProcessAudioOutputRule() {
+        typealias Entry = MediaProcessAudio.Entry
+        XCTAssertNil(MediaProcessAudio.output(of: 500, in: nil))
+        XCTAssertEqual(MediaProcessAudio.output(of: 500, in: []), false)
+        XCTAssertEqual(MediaProcessAudio.output(of: 500, in: [Entry(pid: 400, runningOutput: true)]), false)
+        XCTAssertEqual(MediaProcessAudio.output(of: 500, in: [Entry(pid: 400, runningOutput: true),
+                                                              Entry(pid: 500, runningOutput: false)]), false)
+        XCTAssertEqual(MediaProcessAudio.output(of: 500, in: [Entry(pid: nil, runningOutput: nil),
+                                                              Entry(pid: 500, runningOutput: true)]), true)
+        XCTAssertNil(MediaProcessAudio.output(of: 500, in: [Entry(pid: 500, runningOutput: nil)]))
+    }
+
     @MainActor func testFileMenuHasRestartAudioInEveryLanguage() throws {
         let expected: [AppLanguage: String] = [.english: "Restart Audio", .japanese: "オーディオを再起動",
                                                .simplifiedChinese: "重启音频", .traditionalChinese: "重新啟動音訊"]

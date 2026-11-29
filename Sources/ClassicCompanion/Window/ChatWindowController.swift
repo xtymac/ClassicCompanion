@@ -1319,9 +1319,10 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
             putOnDisplay(newWebView, under: under ? onTop : nil)
             // 要在藏起旧网页之前交：藏起含第一响应者的视图时 AppKit 会把焦点交给别处。
             window?.makeFirstResponder(newWebView)
+            let readAloudHold = WebRuntime.keepVisibleRemaining(for: old)
             hideInContainer(old, fill: oldFill, size: leaveSize,
                             laidOut: outgoingLaidOut ? LaidOut(size: leaveSize, zoom: old.pageZoom) : nil,
-                            keepsShowing: under && onTop === old)
+                            keepsShowing: under && onTop === old, keepShown: readAloudHold != nil)
             if onTop !== old, onTop !== newWebView, !under { hideAfterSwap(onTop) }
             if waits {
                 awaitPaint(of: newWebView, under: onTop)
@@ -1329,6 +1330,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
                 // 补排版排好（或到时限、先结束）时换上来（finishCatchUp），见 beginCatchUp。
                 pendingSwap = PendingSwap(incoming: newWebView, cover: onTop)
             }
+            if let readAloudHold { hideWhenReadAloudHoldEnds(old, after: readAloudHold) }
         }
         page = p
         applyCover(p)
@@ -1504,16 +1506,33 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// 再显示时拿它和那时的容器大小、缩放比，决定要不要先盖住补排版（catchUpReason(for:)）。
     /// behind：不藏起，留在显示着的网页视图下面渲染（只给在后台打开的，见 addBackgroundWebView(_:)）。
     /// keepsShowing：先不藏起，还盖在换上来的上面，等它画好（awaitPaint(of:under:)）再藏起。记录和藏着的一样。
+    /// keepShown：刚按下朗读就换下去的，保持可见的时间结束前不藏起（hideWhenReadAloudHoldEnds(_:after:)）。
     private func hideInContainer(_ view: WKWebView, fill: [NSLayoutConstraint], size: NSSize, laidOut: LaidOut?,
-                                 behind: Bool = false, keepsShowing: Bool = false) {
+                                 behind: Bool = false, keepsShowing: Bool = false, keepShown: Bool = false) {
         NSLayoutConstraint.deactivate(fill)
         let fixed = [view.topAnchor.constraint(equalTo: webContainer.topAnchor),
                      view.leadingAnchor.constraint(equalTo: webContainer.leadingAnchor),
                      view.widthAnchor.constraint(equalToConstant: size.width),
                      view.heightAnchor.constraint(equalToConstant: size.height)]
         NSLayoutConstraint.activate(fixed)
-        hiddenWebViews[ObjectIdentifier(view)] = HiddenWebView(fixed: fixed, laidOut: laidOut, rendersBehind: behind)
-        view.isHidden = !(behind || keepsShowing)
+        hiddenWebViews[ObjectIdentifier(view)] = HiddenWebView(fixed: fixed, laidOut: laidOut, rendersBehind: behind,
+                                                               heldForReadAloud: keepShown)
+        view.isHidden = !(behind || keepsShowing || keepShown)
+    }
+
+    /// 刚按下朗读就切到别的标签页（#11）：换下去的这一页先不藏起（hideInContainer 的 keepShown），留在显示着的网页视图下面，到保持可见的时间结束再藏起。
+    /// 藏起会让网页变成不可见，WebKit 暂停还没出声的朗读，网页随即取消并提示。别的都和藏着的一样（固定大小、排版记录）。
+    /// 这段时间里等画好的结束（hideAfterSwap）、不再在下面渲染（stopRenderingBehind）都不藏它（heldForReadAloud）。
+    /// 到时间时它已经重新显示、拿出来、在下面渲染、或还盖在换上来的上面：只清掉记号，别的不动（盖着的等完时照常藏起）。
+    private func hideWhenReadAloudHoldEnds(_ view: WKWebView, after left: TimeInterval) {
+        diagnostics.log("media", "朗读刚开始就换了标签页：这一页先留在下面 \(Int(left.rounded(.up))) 秒")
+        DispatchQueue.main.asyncAfter(deadline: .now() + left) { [weak self, weak view] in
+            guard let self, let view, let hidden = self.hiddenWebViews[ObjectIdentifier(view)],
+                  hidden.heldForReadAloud else { return }
+            self.hiddenWebViews[ObjectIdentifier(view)]?.heldForReadAloud = false
+            guard !hidden.rendersBehind, self.pendingSwap?.cover !== view else { return }
+            view.isHidden = true
+        }
     }
 
     /// 容器里的网页视图改顺序：top 依次放到最上面（最后一个在最上），别的都在它们下面（彼此的先后不管：都看不见）。
@@ -1570,8 +1589,10 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// 换下去、一直露着盖在换上来的上面的 view 这时藏起：它还藏在容器里（没有再显示、没拿出来）并且不在下面渲染
+    /// （在后台打开的；切换走时在播放声音的，keepRenderingBehind(_:)）时才藏。
     private func hideAfterSwap(_ view: WKWebView) {
-        guard view !== webView, let hidden = hiddenWebViews[ObjectIdentifier(view)], !hidden.rendersBehind else { return }
+        guard view !== webView, let hidden = hiddenWebViews[ObjectIdentifier(view)], !hidden.rendersBehind,
+              !hidden.heldForReadAloud else { return }
         view.isHidden = true
     }
 
@@ -1612,12 +1633,27 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// 在后台打开的网页视图不再在下面渲染：藏起，之后和切换走的藏着的一样。返回藏起了没有：view 不在下面渲染
     /// （已经藏起、显示过——显示过又换下去的是另一份记录、从没放进来、拿出来了）时什么都不做，返回 false。
     /// 不改大小和排好版的记录（它一直固定在放进来时的大小），不写日志（ChatTabs 写，带标签页的标签）。
+    /// 还盖在换上来的上面、等它画好的（pendingSwap 的 cover）：只记作不在下面渲染，等完时照常藏起（hideAfterSwap）。
     @discardableResult
     func stopRenderingBehind(_ view: WKWebView) -> Bool {
         let id = ObjectIdentifier(view)
         guard hiddenWebViews[id]?.rendersBehind == true else { return false }
         hiddenWebViews[id]?.rendersBehind = false
-        view.isHidden = true
+        if pendingSwap?.cover !== view, hiddenWebViews[id]?.heldForReadAloud != true { view.isHidden = true }
+        return true
+    }
+
+    /// 切换走时还在播放声音的标签页（ChatTabs.select(_:)）：它刚换下去、藏在容器里的网页视图 view 不藏起，留在显示着的
+    /// 网页视图下面渲染（和在后台打开的一样，rendersBehind），直到 stopRenderingBehind(_:)（ChatTabs 在它不再播放时调用）。
+    /// 为什么：藏起的网页视图 WebKit 当作不可见、挂起它的媒体，ChatGPT 的朗读停下、页面报错（已知问题 15、公开 issue #11）。
+    /// 还盖在换上来的上面、等它画好的：等完时不藏起（hideAfterSwap 看 rendersBehind），换上来的放到它上面。
+    /// 返回留下了没有：view 是显示着的、不在容器里（没显示过、拿出来了）时什么都不做，返回 false。不写日志（ChatTabs 写）。
+    @discardableResult
+    func keepRenderingBehind(_ view: WKWebView) -> Bool {
+        let id = ObjectIdentifier(view)
+        guard view !== webView, hiddenWebViews[id] != nil else { return false }
+        hiddenWebViews[id]?.rendersBehind = true
+        view.isHidden = false
         return true
     }
 
@@ -2098,12 +2134,14 @@ private final class SubviewOrder {
 
 /// 藏在容器里的一个网页视图：把它固定在离开时的位置、大小的约束，和它离开时排好版的大小、缩放（离开时没排好是 nil）。
 /// rendersBehind：在后台打开、还在显示着的网页视图下面渲染（没藏起，见 addBackgroundWebView(_:)）。
+/// heldForReadAloud：刚按下朗读就换下去，保持可见的时间里留在下面不藏起（hideWhenReadAloudHoldEnds(_:after:)）。
 private struct HiddenWebView {
     let fixed: [NSLayoutConstraint]
     let laidOut: LaidOut?
     /// 藏起（换下去）的时刻：切换时写日志用（藏了多久）。
     let since = Date()
     var rendersBehind = false
+    var heldForReadAloud = false
 }
 
 /// 网页视图排好版时的大小（点）和页面缩放。两样都一样，网页里的排版（CSS 像素的视口）才一样。
