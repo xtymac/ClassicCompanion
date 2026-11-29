@@ -427,6 +427,19 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// 5. 别的（Esc 等）：交给网页。Esc 由网页自己关闭弹层，或按设置请求隐藏窗口。
     /// 输入法：按键先到这里、再到输入法。组词时（有未确认的文字）按标签页的键照样处理、吃掉，未确认的文字留在原来的那一页
     /// （和原来组词时按 ⌘W 隐藏窗口一样；原生的 hasMarkedText 组词时仍是 false，见 logEscape，这里不看它）。
+    /// 诊断（用户 11-28：新标签页里光标在输入框里，打字却没反应，要重新点一下）：按键到了聊天窗口，键盘焦点
+    /// （第一响应者）却不在显示着的网页视图里时写一行，写它是哪一类视图。焦点没换就不重复写。只写类名，不写按了什么键。
+    private weak var loggedKeyResponder: NSResponder?
+    private func noteKeyOutsidePage() {
+        guard let responder = window?.firstResponder else { return }
+        let inPage = (responder as? NSView)?.isDescendant(of: webView) ?? false
+        guard !inPage, responder !== loggedKeyResponder else { return }
+        loggedKeyResponder = responder
+        let where_ = (responder as? NSView)?.isDescendant(of: webContainer) == true
+            ? "别的网页视图（藏着的或在下面的）" : String(describing: type(of: responder))
+        diagnostics.log("focus", "按键时键盘焦点不在显示着的网页里：\(where_)")
+    }
+
     func handleKeyDown(_ press: KeyPress) -> Bool {
         let mode = modeKey == press.combo
         // Phase 0 诊断：记录到达本应用的 ⌘⇧ / ⌃⌘ 组合（只有键码与该键字符，不含输入内容），用于判断快捷键是否被其他应用占用。
@@ -437,6 +450,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         }
         if press.isPlainEscape { logEscape(windowNumber: press.windowNumber) }
         let inChatWindow = window.map { $0.windowNumber == press.windowNumber && $0.attachedSheet == nil } ?? false
+        if inChatWindow { noteKeyOutsidePage() }
         if let key = press.tabKey, let onTabKey {
             let context = TabKeys.Context(inChatWindow: inChatWindow, appModal: isAppModal(),
                                           takenByUserHotKey: userHotKeyTakes(press), isRepeat: press.isRepeat)
