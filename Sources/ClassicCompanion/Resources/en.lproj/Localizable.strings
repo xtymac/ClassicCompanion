@@ -113,6 +113,8 @@
 "settings.web.focus" = "Put the cursor in ChatGPT’s input box when shown";
 "settings.web.escape" = "Esc hides the window during a normal chat";
 "settings.session.restore" = "Reopen the last visited chat at launch";
+"settings.scroll.smooth" = "Smooth scrolling with a mouse wheel";
+"settings.scroll.smooth.note" = "Spreads each wheel step over a short glide. Trackpads and Magic Mouse are not affected.";
 "settings.assistive.allow" = "Allow other apps to read web page content";
 "settings.section.diagnostics" = "Diagnostics";
 "settings.diagnostics.open" = "Open Diagnostics";

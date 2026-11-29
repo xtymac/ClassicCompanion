@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var trialNotesWindow: NSWindow?
     private var firstShowDone = false
     private var cancellables: Set<AnyCancellable> = []
+    private let wheelSmoother = WheelSmoother()
     #if DEBUG
     private var debugDriver: DebugDriver?   // TEMPORARY investigation hook，只在开发版
     #endif
@@ -313,6 +314,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }.store(in: &cancellables)
         settings.$pageZoom.dropFirst().removeDuplicates().sink { [weak self] zoom in
             DispatchQueue.main.async { self?.chatTabs.setPageZoom(zoom) }
+        }.store(in: &cancellables)
+        // 鼠标滚轮平滑滚动：启动时按设置装上，改了马上生效。
+        settings.$smoothWheelScrolling.removeDuplicates().sink { [weak self] enabled in
+            self?.wheelSmoother.setEnabled(enabled)
         }.store(in: &cancellables)
         settings.$allowPageAccessibility.dropFirst().removeDuplicates().sink { [weak self] allowed in
             DispatchQueue.main.async { self?.chatTabs.setPageAccessibilityAllowed(allowed) }

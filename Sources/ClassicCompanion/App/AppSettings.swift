@@ -57,6 +57,11 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(allowPageAccessibility, forKey: "allowPageAccessibility") }
     }
 
+    /// 鼠标滚轮平滑滚动（WheelSmoother）。只影响普通滚轮鼠标；触控板和妙控鼠标不变。
+    @Published var smoothWheelScrolling: Bool {
+        didSet { defaults.set(smoothWheelScrolling, forKey: "smoothWheelScrolling") }
+    }
+
     /// 页面缩放。Quick 和 Full 共用，退出后保留。
     @Published var pageZoom: Double {
         didSet { defaults.set(pageZoom, forKey: "pageZoom") }
@@ -88,6 +93,7 @@ final class AppSettings: ObservableObject {
             "escapeHidesWindow": true,
             "restoreLastConversation": true,
             "allowPageAccessibility": false,
+            "smoothWheelScrolling": true,
             "pageZoom": PageZoom.actualSize,
             // 老用户没有这个键，也得到“保持上次模式”；不写入，其他设置不受影响。
             "wakeWindowMode": WakeWindowMode.keepLast.rawValue,
@@ -106,6 +112,7 @@ final class AppSettings: ObservableObject {
         escapeHidesWindow = defaults.bool(forKey: "escapeHidesWindow")
         restoreLastConversation = defaults.bool(forKey: "restoreLastConversation")
         allowPageAccessibility = defaults.bool(forKey: "allowPageAccessibility")
+        smoothWheelScrolling = defaults.bool(forKey: "smoothWheelScrolling")
         pageZoom = PageZoom.nearestLevel(to: defaults.double(forKey: "pageZoom"))
         wakeWindowMode = defaults.string(forKey: "wakeWindowMode").flatMap(WakeWindowMode.init(rawValue:)) ?? .keepLast
     }

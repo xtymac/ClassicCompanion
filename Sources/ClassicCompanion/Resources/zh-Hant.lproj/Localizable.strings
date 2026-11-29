@@ -113,6 +113,8 @@
 "settings.web.focus" = "叫出後將游標放在官方輸入框";
 "settings.web.escape" = "一般聊天狀態下按 Esc 隱藏視窗";
 "settings.session.restore" = "啟動時重新打開最近瀏覽的對話";
+"settings.scroll.smooth" = "滑鼠滾輪平滑捲動";
+"settings.scroll.smooth.note" = "將滾輪每一格的距離分成一小段連續捲動。不影響觸控式軌跡板和巧控滑鼠。";
 "settings.assistive.allow" = "允許其他 App 讀取網頁內容";
 "settings.section.diagnostics" = "診斷";
 "settings.diagnostics.open" = "打開診斷";
