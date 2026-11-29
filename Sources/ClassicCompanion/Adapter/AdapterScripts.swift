@@ -126,6 +126,26 @@ enum AdapterScripts {
     })();
     """
 
+    /// 按下官方“朗读”按钮（或菜单项）时告诉应用一声（#11）。朗读从加载到出声之间页面如果变成不可见，
+    /// WebKit 会暂停还没出声的播放，网页随即取消朗读并提示 “Unable to read this response aloud”。
+    /// 应用收到后在一小段时间里不把“窗口被别的窗口完全挡住”算作不可见（WebRuntime.keepVisibleWhileCovered）。
+    /// 认不出按钮时什么都不发，朗读照常。只发类型，不读正文。
+    static let readAloudStartUserScript = """
+    (() => {
+      if (window.__ccReadAloudStart) return;
+      window.__ccReadAloudStart = true;
+      const RE = /read aloud|朗读|朗讀|読み上げ/i;
+      document.addEventListener('pointerdown', (e) => {
+        const el = e.target instanceof Element ? e.target.closest('button, [role="menuitem"]') : null;
+        if (!el) return;
+        const hit = /voice-play/i.test(el.getAttribute('data-testid') || '')
+          || RE.test(el.getAttribute('aria-label') || '')
+          || (el.getAttribute('role') === 'menuitem' && RE.test((el.textContent || '').slice(0, 40)));
+        if (hit) window.webkit.messageHandlers.cc.postMessage({ type: 'readAloudStart' });
+      }, true);
+    })();
+    """
+
     /// 聚焦官方输入框。页面有对话框或其他输入控件已获焦点时不抢焦点（例如登录框）。
     /// 官方“新对话”入口：点击后由官方页面在页内切换，不重新加载。
     /// data-testid 和 href 不随界面语言变化，`a[href="/"]` 是结构兜底。只统计命中数，不读文字。

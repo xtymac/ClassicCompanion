@@ -225,6 +225,7 @@ final class TabSelectTests: XCTestCase {
     }
 
     /// 每页和自己上次读到的媒体状态比：切换以后第一次读到的不写成“换走的那一页的状态 → 这一页的状态”。
+    /// 1 切换走时在播放：留在下面渲染（写一行），那一秒 1 也读（还在播放，状态没变不写）；切回 1 以后只读 1。
     func testEachTabsMediaStateIsComparedWithItsOwn() async throws {
         let rig = make()
         rig.media = ["1": "playing", "2": "none"]
@@ -233,17 +234,18 @@ final class TabSelectTests: XCTestCase {
         try await waitUntil { rig.mediaRead.count == 1 }
         rig.tabs.select(rig.t[1])
         rig.tabs.mediaTick()
-        try await waitUntil { rig.mediaRead.count == 2 }
+        try await waitUntil { rig.mediaRead.count == 3 }
         rig.tabs.select(rig.t[0])
         rig.tabs.mediaTick()
-        try await waitUntil { rig.mediaRead.count == 3 }
+        try await waitUntil { rig.mediaRead.count == 4 }
         rig.media["1"] = "paused"
         rig.tabs.mediaTick()
-        try await waitUntil { rig.mediaRead.count == 4 }
+        try await waitUntil { rig.mediaRead.count == 5 }
         try await pause(0.1)
-        XCTAssertEqual(rig.mediaRead, ["1", "2", "1", "1"])
+        XCTAssertEqual(rig.mediaRead, ["1", "2", "1", "1", "1"])
         XCTAssertEqual(rig.lines(since: mark).filter { $0.hasPrefix("[media]") }, [
             "[media] WebKit 媒体状态 none → playing（窗口可见=false） 【标签1】",
+            "[media] 切换走时在播放声音：留在下面渲染，停了再藏起 【标签1】",
             "[media] WebKit 媒体状态 playing → paused（窗口可见=false） 【标签1】",
         ])
         XCTAssertEqual(rig.diagnostics.webMediaState, "paused")

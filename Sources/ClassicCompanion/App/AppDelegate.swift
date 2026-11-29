@@ -140,6 +140,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         chatTabs.wire(launchTab)
         // 新增标签页用预先备好的新对话页（启动的那一页加载完成后几秒才建，见 ChatTabs 的“备用的新对话页”）。
         chatTabs.keepsSpare = true
+        // 切换走时在播放、留在下面渲染的那一页什么时候算放完：看媒体进程真的有没有声音输出（WebKit 的媒体状态放完也一直是
+        // "playing"，见 ChatTabs.checkSoundBehind(_:)）。
+        chatTabs.soundOutput = { tab in tab.runtime.mediaProcessOutputsAudio() }
         // 顶部返回箭头跟着选中的标签页（ChatTabs.onBackButtonChange：它的历史变了、换了选中的标签页）。
         chatTabs.onBackButtonChange = { [weak self] shows, page in self?.backButtonChanged(shows, page: page) }
         // 第一次有多个标签页的提示显示过没有，存在设置里（每次安装一次）。提示的文字也给读屏播报。

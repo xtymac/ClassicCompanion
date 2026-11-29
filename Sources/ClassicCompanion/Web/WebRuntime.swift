@@ -117,7 +117,7 @@ final class WebRuntime: NSObject {
     var setMediaSuspended: @MainActor (WKWebView, Bool) -> Void = { _, _ in }
 
     /// 消息桥白名单
-    private static let allowedMessageTypes: Set<String> = ["escape"]
+    private static let allowedMessageTypes: Set<String> = ["escape", "readAloudStart"]
 
     /// tab：这个运行时属于哪个标签页，日志带上它的标签。正式运行由 ChatTab.make 传；不传（nil）就不带，
     /// 测试里单独建的运行时就是这样。
@@ -216,9 +216,56 @@ final class WebRuntime: NSObject {
         ucc.addUserScript(script)
         ucc.addUserScript(WKUserScript(source: AdapterScripts.quickHideUserScript, injectionTime: .atDocumentEnd,
                                        forMainFrameOnly: true, in: .defaultClient))
+        ucc.addUserScript(WKUserScript(source: AdapterScripts.readAloudStartUserScript, injectionTime: .atDocumentEnd,
+                                       forMainFrameOnly: true, in: .defaultClient))
         // 已加载的页面立即生效
         webView.evaluateJavaScript(AdapterScripts.escapeUserScript, in: nil, in: .defaultClient) { _ in }
         webView.evaluateJavaScript(AdapterScripts.quickHideUserScript, in: nil, in: .defaultClient) { _ in }
+        webView.evaluateJavaScript(AdapterScripts.readAloudStartUserScript, in: nil, in: .defaultClient) { _ in }
+    }
+
+    /// 朗读刚开始的这段时间（#11）：窗口被别的窗口完全挡住时，网页仍算可见，还没出声的播放不会被 WebKit 暂停。
+    /// 到时间改回去。只管“被挡住”；窗口收起（⌥Space）和切到别的标签页不在这里。
+    /// 用的是 WKWebView 没有公开的开关，系统里没有它时什么都不做，朗读和以前一样。
+    private var coveredVisibilityReset: DispatchWorkItem?
+    /// 朗读刚开始、还在保持可见的时间里：到什么时候为止。切到别的标签页时窗口拿它决定这一页先不藏起
+    /// （ChatWindowController.display）。不在这段时间里是 nil。
+    private(set) var keepVisibleUntil: Date?
+    /// 窗口问：webView 这一页还要保持可见多少秒。不在保持可见的时间里是 nil。运行时在这里登记自己（不持有）。
+    private static let runtimes = NSMapTable<WKWebView, WebRuntime>.weakToWeakObjects()
+    static func keepVisibleRemaining(for webView: WKWebView) -> TimeInterval? {
+        guard let until = runtimes.object(forKey: webView)?.keepVisibleUntil else { return nil }
+        let left = until.timeIntervalSinceNow
+        return left > 0 ? left : nil
+    }
+    static let keepVisibleSeconds: TimeInterval = 15
+
+    private func keepVisibleWhileCovered() {
+        Self.runtimes.setObject(self, forKey: webView)
+        guard Self.setOcclusionDetection(false, on: webView) else {
+            log("media", "朗读开始：这个系统没有遮挡判断的开关，没有处理")
+            return
+        }
+        log("media", "朗读开始：\(Int(Self.keepVisibleSeconds)) 秒内被挡住也算可见")
+        coveredVisibilityReset?.cancel()
+        keepVisibleUntil = Date().addingTimeInterval(Self.keepVisibleSeconds)
+        let reset = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.keepVisibleUntil = nil
+            _ = Self.setOcclusionDetection(true, on: self.webView)
+            self.log("media", "朗读开始的保持可见已结束")
+        }
+        coveredVisibilityReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.keepVisibleSeconds, execute: reset)
+    }
+
+    /// 返回 false：这个系统的 WKWebView 没有这个开关。
+    static func setOcclusionDetection(_ enabled: Bool, on webView: WKWebView) -> Bool {
+        let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        guard webView.responds(to: selector), let imp = webView.method(for: selector) else { return false }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(imp, to: Setter.self)(webView, selector, enabled)
+        return true
     }
 
     /// 0217 实测：真实页面中 Esc 脚本不存在（探针 esc=null）。atDocumentEnd 用户脚本可能错过替换脚本时已在进行的加载
@@ -1298,6 +1345,9 @@ extension WebRuntime: WKScriptMessageHandler {
         case "escape":
             guard settings.webEnhancements, settings.escapeHidesWindow else { return }
             onEscapeRequest?()
+        case "readAloudStart":
+            guard settings.webEnhancements else { return }
+            keepVisibleWhileCovered()
         default:
             break
         }

@@ -127,6 +127,26 @@ final class ChatTabs {
     /// 排版变化前记下阅读位置、窗口还没说排版结束的，按记下的先后（和窗口的前后两个回调一一配对）。
     /// 其中已经丢弃的（isSettled）留在原位、到时什么都不做。见 holdReadingPositionForLayout()。
     private var readingHolds: [ReadingHold] = []
+    /// 切换走时还在播放声音、留在显示着的网页视图下面渲染的那一个（最多一个），见 keepPlayingBehind(_:)。
+    /// 每秒读媒体状态时也读它（mediaTick()），不再播放时藏起；再选中、关闭、留着、拿掉时不再算。
+    /// 换了（开始留一页、不再留）时声音的计时从头算（resetSoundBehind()）。
+    private(set) weak var playingBehind: ChatTab? {
+        didSet { if playingBehind !== oldValue { resetSoundBehind() } }
+    }
+    /// 留在下面的那一页什么时候算放完要看真的声音输出，见 checkSoundBehind(_:)。下面三个时刻都用 clock()。
+    /// 开始留它的时刻。
+    private var behindSince: Date?
+    /// 媒体进程从这一刻起一直读到“没有声音输出”（中间读到有声音、读不出来都清掉）。
+    private var behindSilentSince: Date?
+    /// 上一次读到媒体进程有声音输出的时刻。
+    private var behindLastSound: Date?
+    /// 这个应用的 WebKit 媒体进程这一刻有没有在输出声音（nil：读不出来）。AppDelegate：运行时的
+    /// mediaProcessOutputsAudio()（CoreAudio，见 MediaProcessAudio）。默认 nil：测试不碰 CoreAudio，没接上时只按兜底的时限藏起。
+    var soundOutput: @MainActor (ChatTab) -> Bool? = { _ in nil }
+    /// 一直没有声音输出多久（秒）藏起留在下面的那一页；读不出来时“最近有声音”也按这个时长算。只有测试改它。
+    var behindSilenceLimit: TimeInterval = 60
+    /// 读不出有没有声音输出时，留在下面多久（秒）藏起。只有测试改它。
+    var behindUnknownLimit: TimeInterval = 15 * 60
 
     /// list：启动时的列表，只有 tab 一个、并且选中它（tab 的标识就是从它来的）。
     /// 窗口在这之前已经用 tab 的网页视图和 page 建好：所以选中的标签页和窗口显示着的页面一开始就一致。
@@ -324,7 +344,7 @@ final class ChatTabs {
             }
             if keep { tab.runtime.park() } else { tab.runtime.cancelDialogs() }
             dropReadingPositions(of: tab)
-            select(next)
+            select(next, keepingOutgoingAudio: false)
         }
         if keep { park(tab) } else { close(tab) }
     }
@@ -373,6 +393,7 @@ final class ChatTabs {
         guard holds(tab) else { return }
         precondition(!isSelected(tab), "关选中的标签页要先切换到别的标签页（closeTab(_:)）")
         releaseParkedTab("又关闭了一个标签页")
+        if playingBehind === tab { playingBehind = nil }
         let address = tab.url ?? tab.openedURL
         tab.runtime.close()
         tab.adapter.close()
@@ -408,6 +429,7 @@ final class ChatTabs {
     private func park(_ tab: ChatTab) {
         precondition(holds(tab) && !isSelected(tab) && parked == nil, "只留这组里不选中的，并且之前留着的已经释放")
         let address = tab.url ?? tab.openedURL
+        if playingBehind === tab { playingBehind = nil }
         tab.runtime.park()
         windowController.stopRenderingBehind(tab.runtime.webView)
         tab.focusTask?.cancel()
@@ -692,17 +714,23 @@ final class ChatTabs {
     /// 不改的：tab 和换下去的那一页自己的状态（页面加载状态、路径、媒体状态、排着的任务）；进行中的、开始时绑定了某一页的操作
     /// （新对话、读媒体状态、证据采集、媒体实验）照样只对它们那一页做；换下去的那一页之后的事件只改它自己的状态。
     /// 换下去的那一页正显示着的对话框（文件选择不是模态的，换的时候可能还开着）不收起，回答照样给它；它之后的对话框排着。
-    func select(_ tab: ChatTab) {
+    ///
+    /// 换下去的那一页这时还在播放声音（它上次读到的媒体状态是 "playing"，见 mediaTick()）：它的网页视图不藏起，留在下面渲染，
+    /// 停了再藏起（keepPlayingBehind(_:)）。keepingOutgoingAudio 为 false（关闭显示着的标签页时 closeTab(_:) 交）时不留。
+    func select(_ tab: ChatTab, keepingOutgoingAudio: Bool = true) {
         guard holds(tab), !isSelected(tab) else { return }
+        let outgoing = selected
         _ = list.select(tab.id)
         refreshTabBar()
         log(tab, "tabs", "选中")
+        if playingBehind === tab { playingBehind = nil }
         windowController.display(tab.page, webView: tab.runtime.webView,
                                  beforeCatchUp: { holdBeforeCatchUp(tab) },
                                  laidOut: { [weak self, weak tab] in
                                      guard let self, let tab else { return }
                                      self.tabShownAndLaidOut(tab)
                                  })
+        if keepingOutgoingAudio, outgoing.mediaState == "playing" { keepPlayingBehind(outgoing) }
         focusGeneration += 1
         if windowIsKey() { focusInputSoon(for: tab) }
         if let restorable = NavigationPolicy.restorableConversationURL(tab.url) { saveLastConversation(restorable) }
@@ -1218,6 +1246,7 @@ final class ChatTabs {
         Task { [weak self, weak tab] in
             try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
             guard let self, let tab, self.holds(tab) || self.spare === tab,
+                  self.playingBehind !== tab,
                   self.windowController.stopRenderingBehind(tab.runtime.webView) else { return }
             self.log(tab, "tabs", "后台打开的页面藏起：\(reason)")
         }
@@ -1369,21 +1398,97 @@ final class ChatTabs {
     /// 下一秒就读到选中的那个。
     /// 不叠着读：这个标签页上一次还没读完（mediaReadInFlight）就不读，等下一秒。读有时限（正式运行时适配器的 webMediaState：
     /// WebKit 2.5 秒不回答就是 "timeout"，关闭时马上是 "closed"），所以一次读最多占着几秒，读完就放开、不再拿着标签页。
+    ///
+    /// 切换走时在播放声音、留在下面渲染的那一页（playingBehind）也读，规则一样，只是不交给诊断显示（显示的是选中的那一页）；
+    /// 读到不再播放（不是 "playing"，也不是 "timeout"：WebKit 没回答不算停了）就藏起它（stopPlayingBehind(_:_:)）；
+    /// 还是 "playing" 或 "timeout" 时再看真的声音输出（checkSoundBehind(_:)）。
     func mediaTick() {
-        let tab = selected
+        readMediaState(of: selected)
+        if let behind = playingBehind, !isSelected(behind) { readMediaState(of: behind) }
+    }
+
+    private func readMediaState(of tab: ChatTab) {
         guard !tab.mediaReadInFlight else { return }
         tab.mediaReadInFlight = true
+        let shown = isSelected(tab)
         Task { [weak self] in
             guard let self else { return }
             let state = await self.mediaState(tab.adapter)
             tab.mediaReadInFlight = false
             guard self.holds(tab) else { return }
-            self.diagnostics.recordWebMediaState(state, tab: tab.logTag)
+            if shown { self.diagnostics.recordWebMediaState(state, tab: tab.logTag) }
             if state != tab.mediaState {
                 self.log(tab, "media", "WebKit 媒体状态 \(tab.mediaState) → \(state)（窗口可见=\(self.windowController.window?.isVisible ?? false)）")
                 tab.mediaState = state
             }
+            if self.playingBehind === tab, !self.isSelected(tab) {
+                if state != "playing", state != "timeout" {
+                    self.stopPlayingBehind(tab, "不再播放（\(state)）")
+                } else {
+                    self.checkSoundBehind(tab)
+                }
+            }
         }
+    }
+
+    /// 留在下面的那一页 WebKit 还说在播放（或没回答）：看这个应用的媒体进程有没有真的在输出声音（soundOutput）。
+    /// 为什么：WebKit 的媒体状态在第一次朗读以后一直是 "playing"，放完、手动停下都不变（11-26 实测 55 分钟以上），
+    /// 只看它，这一页永远不藏起；真的声音输出只在朗读出声时有，放完、停下后 0.25 秒内就没了（同一次实测）。
+    /// - 有声音：清掉“没有声音”的计时，记下这一刻。有声音时不管哪个时限都不藏起。
+    /// - 没有声音：从第一次读到没有声音起算，一直没有声音 behindSilenceLimit 秒（60：网络卡一阵、换输出设备时声音会断一会儿，宁可多留）藏起；中间读到一次有声音就从头算。
+    ///   不读到就藏：缓冲、网络停顿、朗读开始前 1～2.4 秒的等待都不该打断它（用户 11-26 定：先保证声音不断，再省资源）。
+    /// - 读不出来（nil）：“没有声音”的计时也清掉（不知道这段时间有没有声音）。兜底：留了 behindUnknownLimit 秒（15 分钟）、
+    ///   并且最近 behindSilenceLimit 秒里没读到过有声音，才藏起。
+    /// 媒体进程是所有标签页共用的：选中的那一页也在出声时，读到的是有声音，留在下面的这一页就多留一会儿，宁可多留。
+    /// 藏起时写一行（stopPlayingBehind(_:_:)：带它的标签，没有地址和标题）；每秒的读不写日志。
+    private func checkSoundBehind(_ tab: ChatTab) {
+        let now = clock()
+        switch soundOutput(tab) {
+        case true?:
+            behindLastSound = now
+            behindSilentSince = nil
+        case false?:
+            let since = behindSilentSince ?? now
+            behindSilentSince = since
+            if now.timeIntervalSince(since) >= behindSilenceLimit {
+                stopPlayingBehind(tab, "\(String(format: "%g", behindSilenceLimit)) 秒没有声音输出")
+            }
+        case nil:
+            behindSilentSince = nil
+            let kept = now.timeIntervalSince(behindSince ?? now)
+            let recentSound = behindLastSound.map { now.timeIntervalSince($0) < behindSilenceLimit } ?? false
+            if kept >= behindUnknownLimit, !recentSound {
+                stopPlayingBehind(tab, "读不出有没有声音输出，已经留了 \(String(format: "%g", behindUnknownLimit / 60)) 分钟")
+            }
+        }
+    }
+
+    /// 开始留一页、不再留时（playingBehind 换了）：声音的计时从头算，开始留的时刻是这一刻。
+    private func resetSoundBehind() {
+        behindSince = playingBehind == nil ? nil : clock()
+        behindSilentSince = nil
+        behindLastSound = nil
+    }
+
+    // MARK: - 切换走时还在播放声音的标签页
+
+    /// 切换走时 tab 还在播放声音（select(_:keepingOutgoingAudio:)）：它的网页视图不藏起，留在显示着的网页视图下面渲染
+    /// （ChatWindowController.keepRenderingBehind(_:)），WebKit 不挂起它的媒体，朗读接着放完（已知问题 15、公开 issue #11：
+    /// 藏起的页面朗读停下、报错）。最多一个：之前留着的那一个先藏起。写一行（带它的标签，没有地址和标题）。
+    /// 之后每秒读它的媒体状态（mediaTick()），不再播放、或一直没有声音输出时藏起（checkSoundBehind(_:)）；
+    /// 再选中时就是显示着的；关闭、留着时照那边的收尾。
+    private func keepPlayingBehind(_ tab: ChatTab) {
+        if let previous = playingBehind, previous !== tab { stopPlayingBehind(previous, "又有一页切换走时在播放") }
+        guard windowController.keepRenderingBehind(tab.runtime.webView) else { return }
+        playingBehind = tab
+        log(tab, "media", "切换走时在播放声音：留在下面渲染，停了再藏起")
+    }
+
+    /// 不再让 tab 留在下面渲染：藏起（ChatWindowController.stopRenderingBehind(_:)），写一行（带它的标签）。
+    private func stopPlayingBehind(_ tab: ChatTab, _ reason: String) {
+        if playingBehind === tab { playingBehind = nil }
+        guard windowController.stopRenderingBehind(tab.runtime.webView) else { return }
+        log(tab, "media", "切换走时在播放的页面藏起：\(reason)")
     }
 
     /// 采集证据（诊断窗口、命令行通知）：对开始这一刻选中的标签页做，每一步都对它做，中途换了选中的也不跟着换；
@@ -1553,6 +1658,7 @@ final class ChatTabs {
     func removeForTesting(_ tab: ChatTab) {
         precondition(holds(tab) && !isSelected(tab), "只拿掉这组里不选中的标签页")
         releaseParkedTab("测试拿掉一个标签页")
+        if playingBehind === tab { playingBehind = nil }
         _ = list.close(tab.id, url: nil)
         tabs.removeAll { $0 === tab }
         tabLeft(tab)
