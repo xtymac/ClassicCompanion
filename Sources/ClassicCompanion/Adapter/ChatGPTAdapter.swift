@@ -189,6 +189,13 @@ final class ChatGPTAdapter {
         return true
     }
 
+    /// 让页面放出滚动时收起的输入框（AdapterScripts.autoHideUserScript）。标签栏不随滚动收起，不用管。
+    /// 没收着、没有那段脚本时什么都不做。不等回答、不拿着适配器（关闭的标签页马上放掉）。
+    func revealBars() {
+        guard !isClosed else { return }
+        webView?.evaluateJavaScript("window.__ccAutoHide?.show(); 0", in: nil, in: .defaultClient) { _ in }
+    }
+
     func extractLatestAnswer() async -> ExtractionResult {
         guard isEnabled else { return .unavailable("网页增强已关闭") }
         guard onChatPage else { return .unavailable("当前不是聊天页面") }

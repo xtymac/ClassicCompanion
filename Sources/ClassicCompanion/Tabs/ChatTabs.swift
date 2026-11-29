@@ -734,6 +734,8 @@ final class ChatTabs {
     private func urlChanged(_ url: URL?, for tab: ChatTab) {
         guard tracksPage(of: tab) else { return }
         let wasNewChat = NavigationPolicy.isNewChatPage(tab.url)
+        // 换了对话：收着的输入框放出来（短对话没得滚，否则一直收着）。
+        if url != tab.url { tab.adapter.revealBars() }
         tab.url = url
         // 放回的标签页加载中去了新对话页或别的对话：记下的标题不再是这一页的。
         if tab.restoredTitle != nil, NavigationPolicy.isNewChatPage(url)
@@ -875,6 +877,8 @@ final class ChatTabs {
         refreshTabBar()
         log(tab, "tabs", "选中")
         if playingBehind === tab { playingBehind = nil }
+        // 换上来的页面滚动收着的输入框放出来。
+        tab.adapter.revealBars()
         // 重启后放回、还没加载的：现在加载，和 ⇧⌘ 点击链接打开的一样先盖着等对话内容。
         if let url = tab.deferredURL {
             tab.deferredURL = nil

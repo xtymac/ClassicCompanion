@@ -704,6 +704,170 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(closed, false)
     }
 
+    // MARK: - 滚动时收起输入框（用户 11-29：标签栏不动，只收输入框）
+
+    /// 和 2026-11-28 登录后的页面一样：对话在 main 里的一个滚动的 div 里，输入框那一条（absolute bottom-0）也在里面。
+    private let threadPage = """
+    <html><body style="margin:0"><main><div id="scroller" style="height:500px; overflow-y:auto; position:relative">
+    <div style="height:3000px">thread</div>
+    <div id="dock" style="position:sticky; bottom:0; height:76px"><div><form data-chatgpt-composer>
+    <textarea id="composer"></textarea></form></div></div>
+    </div></main><input id="other"></body></html>
+    """
+
+    /// 像用户滚动一样：先来一个滚轮事件（方向和距离照这次滚动），再改滚动位置。
+    private func scroll(_ web: WKWebView, to top: Int) async throws {
+        _ = try await asyncJS(web, """
+        const sc = document.getElementById('scroller');
+        sc.firstElementChild.dispatchEvent(new WheelEvent('wheel', { deltaY: \(top) - sc.scrollTop, bubbles: true, cancelable: true }));
+        sc.scrollTop = \(top);
+        await new Promise(r => setTimeout(r, 60));
+        """)
+    }
+
+    /// 页面自己改滚动位置，没有滚轮。
+    private func jump(_ web: WKWebView, to top: Int) async throws {
+        _ = try await asyncJS(web, "document.getElementById('scroller').scrollTop = \(top); await new Promise(r => setTimeout(r, 60));")
+    }
+
+    private func composerOut(_ web: WKWebView) async throws -> Bool? {
+        try await js(web, "document.documentElement.hasAttribute('data-cc-tucked')") as? Bool
+    }
+
+    /// 页面告诉应用的收起、放出来（输入框的消息；标签栏的消息已经没有了，有就也列出来、让测试失败）。
+    private func barMessages(_ recorder: Recorder) -> [String] {
+        recorder.types.filter { $0.hasPrefix("composer") || $0.hasPrefix("tabBar") }
+    }
+
+    private func threadWithAutoHide(_ recorder: Recorder, width: CGFloat = 1100, at top: Int = 1500) async throws -> WKWebView {
+        let web = try await page(threadPage, recorder: recorder)
+        try await widen(web, to: width)
+        _ = try await js(web, AdapterScripts.autoHideUserScript)
+        _ = try await js(web, AdapterScripts.autoHideUserScript)
+        try await jump(web, to: top)
+        return web
+    }
+
+    /// 往回翻（内容往下走）：输入框滑下去；接着往后读（内容往上走）：输入框马上出来；一直往后读也不发任何标签栏的消息。
+    func testGoingBackTucksTheComposerAndReadingOnOnlyShowsIt() async throws {
+        let recorder = Recorder()
+        let web = try await threadWithAutoHide(recorder)
+        for top in [1460, 1420, 1380] { try await scroll(web, to: top) }
+        let v1 = try await composerOut(web)
+        XCTAssertEqual(v1, true)
+        let marked = try await js(web, "document.getElementById('dock').hasAttribute('data-cc-dock')") as? Bool
+        XCTAssertEqual(marked, true)
+        // 那一条自己不动，滑的是它里面的内容；整条不接鼠标。
+        let own = try await js(web, "getComputedStyle(document.getElementById('dock')).transform") as? String
+        XCTAssertEqual(own, "none")
+        let inner = try await js(web, "document.getElementById('cc-auto-hide').sheet.cssRules[1].cssText") as? String
+        XCTAssertTrue(inner?.contains("[data-cc-dock] > *") == true && inner?.contains("translateY") == true, inner ?? "")
+        let clickable = try await js(web, "getComputedStyle(document.getElementById('composer')).pointerEvents") as? String
+        XCTAssertEqual(clickable, "none")
+        XCTAssertEqual(barMessages(recorder), ["composerTuck"])
+        try await scroll(web, to: 1400)
+        let v2 = try await composerOut(web)
+        XCTAssertEqual(v2, false)
+        for top in [1440, 1480] { try await scroll(web, to: top) }
+        try await scroll(web, to: 1470)
+        let v3 = try await composerOut(web)
+        XCTAssertEqual(v3, false, "往回翻 10 像素还不收输入框")
+        for top in [1600, 1800, 2000] { try await scroll(web, to: top) }
+        XCTAssertEqual(barMessages(recorder), ["composerTuck", "composerShowDown"], "往后读不收标签栏")
+    }
+
+    /// 页面自己改滚动位置（长对话往上翻时 ChatGPT 在上面补挂内容、把位置往下挪）不算用户的方向：什么都不收。
+    func testThePagesOwnScrollJumpsDoNotTuck() async throws {
+        let recorder = Recorder()
+        let web = try await threadWithAutoHide(recorder)
+        for top in [1200, 900, 1300, 1800] { try await jump(web, to: top) }
+        XCTAssertTrue(barMessages(recorder).isEmpty)
+    }
+
+    /// 滚到底输入框出来，在底部往回翻不到 48 像素不收；回到最上面、在最上面往后读，什么都不发。
+    func testTheBottomShowsTheComposer() async throws {
+        let recorder = Recorder()
+        let web = try await threadWithAutoHide(recorder)
+        for top in [1400, 1300] { try await scroll(web, to: top) }
+        try await jump(web, to: 2560)
+        let v1 = try await composerOut(web)
+        XCTAssertEqual(v1, false)
+        try await jump(web, to: 1500)
+        for top in [1600, 1800] { try await scroll(web, to: top) }
+        try await jump(web, to: 60)
+        try await scroll(web, to: 110)
+        XCTAssertEqual(barMessages(recorder), ["composerTuck", "composerShowBottom"])
+    }
+
+    /// 鼠标真的移到窗口底部时放出来；同一个位置的鼠标移动（滚动、换尺寸后 WebKit 补发的）、刚滚完 300 毫秒里的不算。
+    /// 鼠标到顶部、从顶上出了网页什么都不发。在输入框里按键、应用让它放出来，也马上出来。
+    func testPointerAtTheBottomTypingAndTheAppBringTheComposerBack() async throws {
+        let recorder = Recorder()
+        let web = try await threadWithAutoHide(recorder)
+        func pointer(_ y: String) async throws {
+            _ = try await js(web, "document.dispatchEvent(new MouseEvent('mousemove', { clientX: 300, clientY: \(y), bubbles: true })); 0")
+        }
+        for top in [1400, 1300] { try await scroll(web, to: top) }
+        try await pointer("innerHeight - 20")
+        let v1 = try await composerOut(web)
+        XCTAssertEqual(v1, true, "刚滚完")
+        try await Task.sleep(for: .milliseconds(350))
+        try await pointer("innerHeight - 20")
+        let v2 = try await composerOut(web)
+        XCTAssertEqual(v2, true, "位置没变")
+        try await pointer("200")
+        let v3 = try await composerOut(web)
+        XCTAssertEqual(v3, true, "中间")
+        try await pointer("innerHeight - 30")
+        let v4 = try await composerOut(web)
+        XCTAssertEqual(v4, false)
+        for top in [1400, 1500] { try await scroll(web, to: top) }
+        try await Task.sleep(for: .milliseconds(350))
+        try await pointer("2")
+        _ = try await js(web, "document.dispatchEvent(new MouseEvent('mouseout', { clientX: 300, clientY: 0, bubbles: true })); 0")
+        for top in [1400, 1300] { try await scroll(web, to: top) }
+        _ = try await js(web, """
+        const c = document.getElementById('composer'); c.focus();
+        c.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); 0
+        """)
+        _ = try await js(web, "document.getElementById('other').focus(); 0")
+        for top in [1400, 1500, 1400, 1300] { try await scroll(web, to: top) }
+        _ = try await js(web, "window.__ccAutoHide.show(); 0")
+        XCTAssertEqual(barMessages(recorder), ["composerTuck", "composerShowEdge", "composerTuck", "composerShowTyped",
+                                               "composerTuck", "composerShowApp"])
+    }
+
+    /// 窄排版（小窗）也收（用户 11-29）。
+    func testTheNarrowLayoutTucksToo() async throws {
+        let recorder = Recorder()
+        let web = try await threadWithAutoHide(recorder, width: 720)
+        for top in [1400, 1300] { try await scroll(web, to: top) }
+        let v1 = try await composerOut(web)
+        XCTAssertEqual(v1, true)
+        try await scroll(web, to: 1340)
+        XCTAssertEqual(barMessages(recorder), ["composerTuck", "composerShowDown"])
+    }
+
+    /// 别的滚动区域（侧栏的列表这类，里面没有输入框）不算。
+    func testOtherScrollingAreasAreIgnored() async throws {
+        let recorder = Recorder()
+        let web = try await page("""
+        <html><body style="margin:0"><nav id="list" style="height:300px; overflow-y:auto"><div style="height:3000px"></div></nav>
+        <form data-chatgpt-composer><textarea></textarea></form></body></html>
+        """, recorder: recorder)
+        try await widen(web, to: 1100)
+        _ = try await js(web, AdapterScripts.autoHideUserScript)
+        _ = try await asyncJS(web, "document.getElementById('list').scrollTop = 2000; await new Promise(r => setTimeout(r, 60));")
+        for top in [1800, 1600, 1800, 2000] {
+            _ = try await asyncJS(web, """
+            const l = document.getElementById('list');
+            l.dispatchEvent(new WheelEvent('wheel', { deltaY: \(top) - l.scrollTop, bubbles: true }));
+            l.scrollTop = \(top); await new Promise(r => setTimeout(r, 60));
+            """)
+        }
+        XCTAssertTrue(barMessages(recorder).isEmpty)
+    }
+
     func testQuickHideCanBeInjectedTwiceAndRemoved() async throws {
         let web = try await page(chatHeader)
         _ = try await js(web, AdapterScripts.quickHideUserScript + "\n0")

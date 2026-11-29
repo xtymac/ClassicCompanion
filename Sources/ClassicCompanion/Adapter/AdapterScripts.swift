@@ -146,6 +146,120 @@ enum AdapterScripts {
     })();
     """
 
+    /// 滚动时收起输入框，阅读空间更大。完整窗口和小窗都收（用户 11-29：小窗也要）。
+    /// 标签栏不动（用户 11-29 选的：只收输入框。疑似原因、没有证实：标签栏滑走时网页区域一帧一帧变高，网页跟不上，贴在底部的输入框跟着抖）。
+    /// 方向（用户 11-29，这台 Mac 开着自然滚动）：
+    /// - 往回翻（内容往下走，看更早的消息）超过 48 像素、不在底部 → 输入框那一条里面的内容滑到窗口下面去（只加样式，不删除元素、不改它在网页里的位置）。
+    /// - 往后读（内容往上走，看更新的消息）→ 输入框放出来。
+    /// 方向只看用户自己的滚动（滚轮、翻页键），不看页面自己改的滚动位置（长对话往上翻时 ChatGPT 在上面补挂内容、把位置往下挪）。
+    /// 输入框另外放出来：滚到离底 32 像素以内、鼠标真的移到窗口底部 90 像素里、在输入框里按键、应用让它放出来。
+    /// “真的移”：鼠标位置和上一次不一样、离上一次滚轮 300 毫秒以上（滚动、换尺寸后 WebKit 补发的鼠标移动不算）。
+    /// 收起、放出来都告诉应用（composerTuck、composerShow 加原因，只为日志）。对话滚动区域：里面有输入框（form[data-chatgpt-composer]）的那个滚动的元素
+    /// （2026-11-28 登录后的页面实测：main 里的一个 div，输入框那一条 absolute bottom-0 在它里面）。侧栏列表这类别的滚动区域、
+    /// 在输入框和编辑框里滚都不算。只用位置和方向，不读正文。可重复注入；关闭网页增强时用 __ccRemoveAutoHide 拿掉。
+    static let autoHideUserScript = """
+    (() => {
+      if (window.__ccAutoHide) return;
+      const COMPOSER = 'form[data-chatgpt-composer]';
+      const style = document.createElement('style');
+      style.id = 'cc-auto-hide';
+      // 那一条自己不动，滑的是它里面的内容（transform）：那一条在滚动区域里、却按外面定位，边滚边改它自己的位置
+      // （transform、bottom 都试过）在 WebKit 里一帧一帧地跳（用户 11-29：闪几下）；只淡出不闪，但“隐隐约约消失”。
+      // 0.18 秒、先快后慢（ease-out cubic）。
+      style.textContent = '[data-cc-dock] > * { transition: transform .18s cubic-bezier(.33, 1, .68, 1); } '
+        + 'html[data-cc-tucked] [data-cc-dock] > * { transform: translateY(calc(100% + 24px)) !important; } '
+        + 'html[data-cc-tucked] [data-cc-dock], html[data-cc-tucked] [data-cc-dock] * { pointer-events: none !important; }';
+      (document.head || document.documentElement).appendChild(style);
+      let composerOut = false, scroller = null, travel = 0, lastWheel = 0, lastX = -1, lastY = -1;
+      const tell = type => { try { window.webkit.messageHandlers.cc.postMessage({ type }); } catch (e) {} };
+      const dockIn = sc => {
+        const form = sc.querySelector(COMPOSER);
+        let dock = form;
+        for (let el = form; el && el !== sc; el = el.parentElement) {
+          if (/^(sticky|absolute|fixed)$/.test(getComputedStyle(el).position)) dock = el;
+        }
+        return dock;
+      };
+      const tuckComposer = () => {
+        if (composerOut) return;
+        const dock = scroller && dockIn(scroller);
+        if (!dock) return;
+        dock.setAttribute('data-cc-dock', '');
+        composerOut = true;
+        document.documentElement.setAttribute('data-cc-tucked', '');
+        tell('composerTuck');
+      };
+      const showComposer = why => {
+        if (!composerOut) return;
+        composerOut = false;
+        document.documentElement.removeAttribute('data-cc-tucked');
+        tell('composerShow' + why);
+      };
+      const showAll = why => { travel = 0; showComposer(why); };
+      const atBottom = sc => sc.scrollHeight - sc.clientHeight - sc.scrollTop < 32;
+      const editable = el => el instanceof Element && !!el.closest('textarea, input, [contenteditable="true"]');
+      // 对话滚动区域：t 所在的、里面有输入框的那个滚动的元素。
+      const threadOf = t => {
+        if (scroller && scroller.isConnected && scroller.contains(t)) return scroller;
+        for (let el = t instanceof Element ? t : null; el && el !== document.documentElement; el = el.parentElement) {
+          if (el.scrollHeight > el.clientHeight && /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.querySelector(COMPOSER)) {
+            return (scroller = el);
+          }
+        }
+        return null;
+      };
+      // d > 0：往后读（内容往上走）；d < 0：往回翻（内容往下走）。
+      const intend = (sc, d) => {
+        if (d * travel < 0) travel = 0;
+        travel += d;
+        if (travel > 0) showComposer('Down');
+        if (travel < -48 && !atBottom(sc)) tuckComposer();
+      };
+      const wheeled = e => {
+        if (e.ctrlKey || editable(e.target) || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        const sc = threadOf(e.target);
+        if (!sc) return;
+        lastWheel = performance.now();
+        intend(sc, e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? sc.clientHeight : 1));
+      };
+      const KEYS = { PageDown: 1, PageUp: -1, ArrowDown: 0.1, ArrowUp: -0.1, End: 1, Home: -1, ' ': 1 };
+      const paged = e => {
+        const k = KEYS[e.key];
+        if (!k || e.metaKey || e.ctrlKey || e.altKey || editable(document.activeElement)) return;
+        const sc = scroller && scroller.isConnected ? scroller : threadOf(document.querySelector(COMPOSER));
+        if (sc) intend(sc, (e.key === ' ' && e.shiftKey ? -1 : k) * sc.clientHeight);
+      };
+      const scrolled = e => {
+        if (e.target !== scroller) return;
+        if (atBottom(scroller)) showComposer('Bottom');
+      };
+      const moved = e => {
+        const still = e.clientX === lastX && e.clientY === lastY;
+        lastX = e.clientX; lastY = e.clientY;
+        if (still || performance.now() - lastWheel < 300) return;
+        if (e.clientY > innerHeight - 90) showComposer('Edge');
+      };
+      const inComposer = el => el instanceof Element && !!el.closest(COMPOSER);
+      const typed = () => { if (inComposer(document.activeElement)) showComposer('Typed'); };
+      const listeners = [
+        [document, 'scroll', scrolled, { capture: true, passive: true }],
+        [document, 'wheel', wheeled, { capture: true, passive: true }], [window, 'keydown', paged, true],
+        [document, 'mousemove', moved, { passive: true }],
+        [window, 'keydown', typed, true],
+      ];
+      for (const [t, type, fn, opt] of listeners) t.addEventListener(type, fn, opt);
+      window.__ccAutoHide = { show: () => showAll('App') };
+      window.__ccRemoveAutoHide = () => {
+        showAll('App');
+        for (const [t, type, fn, opt] of listeners) t.removeEventListener(type, fn, opt);
+        style.remove();
+        document.querySelectorAll('[data-cc-dock]').forEach(el => el.removeAttribute('data-cc-dock'));
+        delete window.__ccAutoHide;
+        delete window.__ccRemoveAutoHide;
+      };
+    })();
+    """
+
     /// 聚焦官方输入框。页面有对话框或其他输入控件已获焦点时不抢焦点（例如登录框）。
     /// 官方“新对话”入口：点击后由官方页面在页内切换，不重新加载。
     /// data-testid 和 href 不随界面语言变化，`a[href="/"]` 是结构兜底。只统计命中数，不读文字。
