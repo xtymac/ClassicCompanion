@@ -69,6 +69,8 @@ public struct TabList: Equatable, Sendable {
     /// 留着的标签页，最多一个。不在 `tabs` 里、不算上限。
     public private(set) var kept: KeptTab?
     private var nextID: Int
+    /// 预先领着的标识（`reserveID()`），不在 `tabs` 里。
+    private var reserved: Set<Int> = []
 
     public init(capacity: Int = TabList.defaultCapacity,
                 recentlyClosedLimit: Int = RecentlyClosedTabs.defaultLimit) {
@@ -113,6 +115,38 @@ public struct TabList: Equatable, Sendable {
         tabs.insert(id, at: index)
         if select { selected = id }
         return id
+    }
+
+    // MARK: 预先领的标识（备用的新对话页）
+
+    /// 预先领一个标识：不放进列表、不算上限、不选中。ChatTabs 的备用新对话页用它：网页先建好、先加载，
+    /// 运行时和适配器建的时候就要知道自己的标识。之后 `append(reserved:)` 放进来，不用了 `dropReserved(_:)`。
+    /// 序号照样往上数，作废的不复用（标签页的序号只是创建顺序，跳过一个没关系）。
+    public mutating func reserveID() -> TabID {
+        let id = TabID(rawValue: nextID)
+        nextID += 1
+        reserved.insert(id.rawValue)
+        return id
+    }
+
+    /// 把预先领的 `id` 放在最右，选中项不变（和 `append(select: false)` 一样，只是不发新的标识）。
+    /// 已到上限时是 `.atCapacity`，列表不变，`id` 还是预先领着的。`id` 不是预先领着的（没领过、已经放进来或作废）是用错了。
+    public mutating func append(reserved id: TabID) -> AddResult {
+        precondition(reserved.contains(id.rawValue), "只能放预先领着的标识")
+        guard !isFull else { return .atCapacity }
+        reserved.remove(id.rawValue)
+        tabs.append(id)
+        return .added(id)
+    }
+
+    /// 预先领的 `id` 不用了（备用页丢弃）。不是预先领着的：什么都不做。
+    public mutating func dropReserved(_ id: TabID) {
+        reserved.remove(id.rawValue)
+    }
+
+    /// 预先领着、还没放进来也没作废的标识。
+    public func isReserved(_ id: TabID) -> Bool {
+        reserved.contains(id.rawValue)
     }
 
     // MARK: 关闭

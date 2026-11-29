@@ -65,6 +65,12 @@ final class Diagnostics: ObservableObject {
     /// 已经关闭的标签页（ChatTabs.close(_:) 告诉这里）。标识不再用，所以只增不减；报告里它们的行写“已关闭的标签N”，
     /// 诊断窗口里写“已关闭的”。@Published：诊断窗口开着时关闭标签页，只有这一样变，窗口也要跟着重画。
     @Published private var closedTabs: Set<TabID> = []
+    /// 不写日志的标签页：备用的新对话页（ChatTabs），还没放进标签页那一组时它的运行时、适配器、页面状态写的行
+    /// （带它的标签的，TabLog）都不写；放进来时（unquiet）起照常写。丢弃的一直不写。
+    private(set) var quietTabs: Set<TabID> = []
+
+    func quiet(_ tab: TabID) { quietTabs.insert(tab) }
+    func unquiet(_ tab: TabID) { quietTabs.remove(tab) }
 
     /// 官方 Read Aloud 的结构证据（脱敏 JSON 摘要），是标签页 tab 的（PageEvidence.collect 交开始时绑定的那个）。
     func recordReadAloudEvidence(_ evidence: String, tab: TabID?) {
@@ -291,6 +297,7 @@ struct TabLog: Sendable {
     let tab: TabID?
 
     @MainActor func callAsFunction(_ category: String, _ message: String) {
+        if let tab, diagnostics.quietTabs.contains(tab) { return }
         diagnostics.log(category, Self.tagged(message, tab))
     }
 

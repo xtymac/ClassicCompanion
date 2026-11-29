@@ -138,6 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                             revealWindow: { [weak self] in self?.windowController.reveal() },
                             tabBar: tabBarModel)
         chatTabs.wire(launchTab)
+        // 新增标签页用预先备好的新对话页（启动的那一页加载完成后几秒才建，见 ChatTabs 的“备用的新对话页”）。
+        chatTabs.keepsSpare = true
         // 顶部返回箭头跟着选中的标签页（ChatTabs.onBackButtonChange：它的历史变了、换了选中的标签页）。
         chatTabs.onBackButtonChange = { [weak self] shows, page in self?.backButtonChanged(shows, page: page) }
         // 第一次有多个标签页的提示显示过没有，存在设置里（每次安装一次）。提示的文字也给读屏播报。
