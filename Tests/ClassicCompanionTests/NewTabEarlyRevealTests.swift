@@ -357,7 +357,7 @@ private final class EarlyRig {
         }
         settings = AppSettings(defaults: defaults)
         appearance = PageAppearance(defaults: defaults)
-        let list = TabList()
+        let list = TabList(capacity: TabList.testCapacity)
         first = Self.pin(ChatTab.make(id: list.selected, diagnostics: diagnostics, settings: settings))
         // 顶部一条和正式的一样高度固定（见 NewTabEntryTests 的 NewTabRig）。
         controller = ChatWindowController(webView: first.runtime.webView,

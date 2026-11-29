@@ -654,7 +654,7 @@ private final class DisplayRig {
         let rgb = Self.savedDark.usingColorSpace(.sRGB)!
         defaults.set([rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map(Double.init), forKey: "pageBackgroundRGB")
         appearance = PageAppearance(defaults: defaults)
-        var list = TabList()
+        var list = TabList(capacity: TabList.testCapacity)
         var ids = [list.selected]
         for _ in 0..<2 {
             guard case .added(let id) = list.append(select: false) else { preconditionFailure("加得进") }

@@ -20,7 +20,7 @@ final class TabCloseAsyncTests: XCTestCase {
     private let other = URL(string: "https://chatgpt.com/c/def")!
 
     /// capacity：新对话的两条用 2——1、2 就到上限，新对话照原来在选中的 2 里新建（有空位时它开在新标签页，见 NewChatTabTests）。
-    private func make(capacity: Int = TabList.defaultCapacity) -> TabCloseRig {
+    private func make(capacity: Int = TabList.testCapacity) -> TabCloseRig {
         let name = "TabCloseAsyncTests-\(UUID().uuidString)"
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         let rig = TabCloseRig(defaults: UserDefaults(suiteName: name)!, capacity: capacity)

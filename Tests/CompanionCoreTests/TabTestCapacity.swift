@@ -1,0 +1,6 @@
+@testable import CompanionCore
+
+extension TabList {
+    /// 标签页的测试按 4 个上限写（上限原来是 4，用户 11-27 加到 8 个）。默认的上限见 testDefaultCapacityIsEight。
+    static let testCapacity = 4
+}

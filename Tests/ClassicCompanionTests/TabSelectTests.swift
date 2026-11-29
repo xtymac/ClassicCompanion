@@ -337,7 +337,7 @@ private final class ThreeTabs {
 
     init(defaults: UserDefaults) {
         settings = AppSettings(defaults: defaults)
-        let list = TabList()
+        let list = TabList(capacity: TabList.testCapacity)
         let first = Self.pinColour(ChatTab.make(id: list.selected, diagnostics: diagnostics, settings: settings))
         first.runtime.loadRequest = { _ in }
         controller = ChatWindowController(webView: first.runtime.webView, toolbar: EmptyView(), diagnostics: diagnostics,

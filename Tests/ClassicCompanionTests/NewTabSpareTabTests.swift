@@ -11,7 +11,7 @@ import CompanionCore
 /// 太旧、不在新对话页、网页内容进程终止时丢弃；没有备用页时照原来；⌘N 新对话也用它；改设置时它也改。
 @MainActor
 final class NewTabSpareTabTests: XCTestCase {
-    private func make(capacity: Int = TabList.defaultCapacity) -> SpareRig {
+    private func make(capacity: Int = TabList.testCapacity) -> SpareRig {
         let name = "NewTabSpareTabTests-\(UUID().uuidString)"
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         let rig = SpareRig(defaults: UserDefaults(suiteName: name)!, capacity: capacity)

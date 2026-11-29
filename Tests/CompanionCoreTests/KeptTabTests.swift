@@ -11,7 +11,7 @@ import Testing
         URL(string: "https://chatgpt.com/c/conv-\(n)")!
     }
 
-    func list(_ count: Int, capacity: Int = TabList.defaultCapacity) -> TabList {
+    func list(_ count: Int, capacity: Int = TabList.testCapacity) -> TabList {
         var list = TabList(capacity: capacity)
         for _ in 1..<count { _ = list.append() }
         return list

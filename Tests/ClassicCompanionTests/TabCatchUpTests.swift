@@ -332,7 +332,7 @@ private final class CatchUpRig {
         let rgb = Self.savedDark.usingColorSpace(.sRGB)!
         defaults.set([rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map(Double.init), forKey: "pageBackgroundRGB")
         appearance = PageAppearance(defaults: defaults)
-        var list = TabList()
+        var list = TabList(capacity: TabList.testCapacity)
         var ids = [list.selected]
         for _ in 0..<2 {
             guard case .added(let id) = list.append(select: false) else { preconditionFailure("加得进") }
@@ -729,7 +729,7 @@ private final class CatchUpTabs {
 
     init(defaults: UserDefaults) {
         settings = AppSettings(defaults: defaults)
-        let list = TabList()
+        let list = TabList(capacity: TabList.testCapacity)
         let first = Self.pinColour(ChatTab.make(id: list.selected, diagnostics: diagnostics, settings: settings))
         first.runtime.loadRequest = { _ in }
         controller = ChatWindowController(webView: first.runtime.webView, toolbar: EmptyView(), diagnostics: diagnostics,

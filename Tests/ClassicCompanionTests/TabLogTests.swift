@@ -32,7 +32,7 @@ final class TabLogTests: XCTestCase {
 
     /// 行末一个空格加“【标签N】”，原文一字不动；没有标签页（nil）时原样。标签里只有序号。
     func testTheTagIsTheSerialAfterTheUnchangedMessage() throws {
-        var list = TabList()
+        var list = TabList(capacity: TabList.testCapacity)
         guard case .added(let second) = list.append(select: false) else { return XCTFail("应该加得进") }
         XCTAssertEqual(TabLog.tag(list.selected), "【标签1】")
         XCTAssertEqual(TabLog.tag(second), "【标签2】")
@@ -52,7 +52,7 @@ final class TabLogTests: XCTestCase {
     func testTheLaunchTabAsBuiltAtLaunchTagsItsLinesFromTheFirst() {
         let settings = AppSettings(defaults: makeDefaults())
         let diagnostics = Diagnostics()
-        let tab = ChatTab.make(id: TabList().selected, diagnostics: diagnostics, settings: settings)
+        let tab = ChatTab.make(id: TabList(capacity: TabList.testCapacity).selected, diagnostics: diagnostics, settings: settings)
         XCTAssertEqual(tab.id.rawValue, 1)
         XCTAssertEqual(tab.runtime.log.tab, tab.id)
         XCTAssertEqual(tab.adapter.log.tab, tab.id)
@@ -164,7 +164,7 @@ private final class TaggedTabs {
 
     init(defaults: UserDefaults) {
         settings = AppSettings(defaults: defaults)
-        let list = TabList()
+        let list = TabList(capacity: TabList.testCapacity)
         first = ChatTab.make(id: list.selected, diagnostics: diagnostics, settings: settings)
         first.runtime.loadRequest = { _ in }
         controller = ChatWindowController(webView: first.runtime.webView, toolbar: EmptyView(), diagnostics: diagnostics,

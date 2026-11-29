@@ -218,7 +218,7 @@ final class TabReportTagTests: XCTestCase {
     /// 实验记录最多留 50 条：去掉最早的那条时它的标签也一起去掉，留下的每条还是自己的标签。
     func testTrimmedExperimentsKeepTheirOwnTags() {
         let diagnostics = Diagnostics()
-        var list = TabList()
+        var list = TabList(capacity: TabList.testCapacity)
         guard case .added(let two) = list.append(select: false) else { return XCTFail("加得进") }
         let one = list.selected
         for i in 0..<53 { diagnostics.recordExperiment("第 \(i) 条", tab: i.isMultiple(of: 2) ? one : two) }

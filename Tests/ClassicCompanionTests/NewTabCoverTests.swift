@@ -53,7 +53,7 @@ final class NewTabCoverTests: XCTestCase {
         web.underPageBackgroundColor = blankDark
         appearance = PageAppearance(defaults: defaults)
         diagnostics = Diagnostics()
-        var list = TabList()
+        var list = TabList(capacity: TabList.testCapacity)
         guard case .added(let id) = list.append(select: false) else { preconditionFailure("加得进第二个") }
         second = id
         b = PageLoadState(logTag: list.selected)
@@ -567,7 +567,7 @@ final class NewTabCoverTests: XCTestCase {
         XCTAssertEqual(added.id.rawValue, 2)
         let runtime = WebRuntime(diagnostics: rig.diagnostics, settings: rig.settings, watchesNetwork: false)
         let adapter = ChatGPTAdapter(webView: runtime.webView, diagnostics: rig.diagnostics, settings: rig.settings)
-        let untagged = ChatTab(id: TabList().selected, runtime: runtime, adapter: adapter)
+        let untagged = ChatTab(id: TabList(capacity: TabList.testCapacity).selected, runtime: runtime, adapter: adapter)
         XCTAssertNil(untagged.page.logTag)
         XCTAssertNil(untagged.logTag)
     }
@@ -620,7 +620,7 @@ private final class TabsRig {
 
     init(defaults: UserDefaults) {
         settings = AppSettings(defaults: defaults)
-        let list = TabList()
+        let list = TabList(capacity: TabList.testCapacity)
         first = ChatTab.make(id: list.selected, diagnostics: diagnostics, settings: settings)
         first.runtime.loadRequest = { _ in }
         controller = ChatWindowController(webView: first.runtime.webView, toolbar: EmptyView(), diagnostics: diagnostics,
