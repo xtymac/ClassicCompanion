@@ -27,6 +27,11 @@ struct KeyPress {
         TabKeys.match(characters: characters, keyCode: keyCode, modifiers: TabKeys.Modifiers(flags))
     }
 
+    /// 只按着 ⌘ 的 B（大写锁定不算；按字符认，跟着键盘布局）。
+    var isCommandB: Bool {
+        characters?.lowercased() == "b" && flags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command
+    }
+
     /// 不带修饰键的 Esc（大写锁定、fn 不算）。
     var isPlainEscape: Bool {
         keyCode == 53 && flags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function]).isEmpty

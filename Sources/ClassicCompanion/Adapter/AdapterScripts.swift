@@ -158,6 +158,15 @@ enum AdapterScripts {
     return JSON.stringify({ clicked: !!control, hits });
     """#
 
+    /// ⌘B（用户 11-28）：替用户按页面自己的切换侧栏快捷键 ⌘⇧S（收起、展开都是它）。按在网页现在的焦点上，焦点不动。
+    static let toggleSidebar = #"""
+    const keys = { key: 's', code: 'KeyS', keyCode: 83, which: 83, metaKey: true, shiftKey: true, bubbles: true, cancelable: true, composed: true };
+    const target = document.activeElement || document.body;
+    target.dispatchEvent(new KeyboardEvent('keydown', keys));
+    target.dispatchEvent(new KeyboardEvent('keyup', keys));
+    return 'sent';
+    """#
+
     static let focusInput = selectors + """
     const input = pick(CAND.input);
     if (!input) return JSON.stringify({ ok: false, reason: 'input-not-found' });

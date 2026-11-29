@@ -182,6 +182,13 @@ final class ChatGPTAdapter {
         return true
     }
 
+    /// ⌘B：切换页面的侧栏（AdapterScripts.toggleSidebar）。网页增强关着、不是聊天页面、关闭了：不按，返回 false（按键交给网页）。
+    func toggleSidebarInPage() -> Bool {
+        guard !isClosed, isEnabled, onChatPage else { return false }
+        Task { _ = await run(AdapterScripts.toggleSidebar) }
+        return true
+    }
+
     func extractLatestAnswer() async -> ExtractionResult {
         guard isEnabled else { return .unavailable("网页增强已关闭") }
         guard onChatPage else { return .unavailable("当前不是聊天页面") }
