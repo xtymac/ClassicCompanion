@@ -52,6 +52,12 @@ final class ChatTab {
     /// 进新对话页那一刻的网页标题（ChatTabs.urlChanged 记，见 TabBarRules.displayTitle 的 staleTitle）：网页标题还等于它时
     /// 标签显示“新聊天”。网页报了别的标题、或者去了既不是新对话页也不是对话的页面时清掉。
     var titleOnNewChat: String?
+    /// 重启后放回、还没加载的标签页要加载的对话地址（ChatTabs.restore(_:)）：轮到它在后台加载（ChatTabs.preloadNext()）、
+    /// 或在那之前第一次选中它时加载（ChatTabs.select(_:)），之后清掉。
+    var deferredURL: URL?
+    /// 放回的标签页上次退出时的标题（ChatTabs.restore(_:)）：网页还没给出自己的标题时（加载中、只有“ChatGPT”）标签上显示它
+    /// （用户 11-29：点进去先变成“新聊天”再加载）。网页给出标题、或去了别的对话和新对话页以后清掉。
+    var restoredTitle: String?
 
     /// 这个标签页的日志带的标签：就是它的运行时的（正式运行时是 id；测试里单独建的运行时不带，是 nil）。
     /// ChatTabs 为这个标签页写日志时用它（见 TabLog）。

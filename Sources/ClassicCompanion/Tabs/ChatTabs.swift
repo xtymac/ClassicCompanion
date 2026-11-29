@@ -272,6 +272,146 @@ final class ChatTabs {
         return tab
     }
 
+    // MARK: - 重启后恢复标签页
+
+    /// 退出时开着的标签页（用户 11-28：重装、更新、⌘Q 以后之前打开的标签页都不见了）：从左到右每个有对话地址的标签页
+    /// （NavigationPolicy.restorableConversationURL，不含 query；新对话页、临时聊天没有，不记）和标签上显示的标题；
+    /// selected 是选中的那一页在这些里的位置，选中的那一页没记就是 nil。还没加载的（重启后放回的）照放回时的地址和标题记。
+    func savedTabs() -> SavedTabs {
+        var saved: [SavedTab] = [], selectedIndex: Int?
+        for tab in tabs {
+            guard let url = NavigationPolicy.restorableConversationURL(tab.deferredURL ?? tab.url ?? tab.openedURL) else { continue }
+            if isSelected(tab) { selectedIndex = saved.count }
+            let title = TabBarRules.displayTitle(pageTitle: tab.title, isLoading: false,
+                                                 onNewChatPage: false, staleTitle: tab.titleOnNewChat)
+            saved.append(SavedTab(url: url, title: title))
+        }
+        return SavedTabs(tabs: saved, selected: selectedIndex)
+    }
+
+    /// 启动时放回上次退出时开着的标签页：按原来的顺序，选中的还是那一个，它就是启动时的那一页（返回它要加载的地址）。
+    /// 别的标签页只建好、带着标题，先不加载：启动的那一页加载好以后在后台一个一个加载（见“放回的标签页在后台加载”）；
+    /// 轮到之前就切过去的，切过去时加载（select(_:)）。到上限放不下的不放。
+    /// 不放回、返回 nil（照原来只恢复一个对话）：记下的少于两个、选中的不在里面、这组已经不止一个标签页。
+    func restore(_ saved: SavedTabs) -> URL? {
+        guard saved.tabs.count > 1, let selectedIndex = saved.selected, saved.tabs.indices.contains(selectedIndex),
+              tabs.count == 1, let makeTab else { return nil }
+        let launch = tabs[0]
+        launch.title = saved.tabs[selectedIndex].title
+        launch.restoredTitle = saved.tabs[selectedIndex].title
+        launch.openedURL = saved.tabs[selectedIndex].url
+        var restored: [ChatTab] = []
+        for (index, entry) in saved.tabs.enumerated() where index != selectedIndex {
+            let result = index < selectedIndex ? list.insert(leftOf: launch.id) : list.append(select: false)
+            guard case .added(let id) = result else { break }
+            let tab = adopt(id, makeTab)
+            tab.deferredURL = entry.url
+            tab.openedURL = entry.url
+            tab.title = entry.title
+            tab.restoredTitle = entry.title
+            restored.append(tab)
+        }
+        refreshTabBar()
+        logGroup("tabs", "放回上次的 \(tabs.count) 个标签页（选中第 \(tabs.firstIndex { $0 === launch }.map { $0 + 1 } ?? 0) 个）")
+        preloadRestored(restored, launch: launch)
+        return saved.tabs[selectedIndex].url
+    }
+
+    // MARK: - 放回的标签页在后台加载
+    //
+    // 用户 11-29：放回的标签页点进去还要等加载。所以启动后在后台一个一个加载它们：
+    // - 什么时候开始：启动的那一页第一次加载完成（或放回后 restorePreloadLaunchLimit 秒，先到的那个），再等 restorePreloadDelay 秒
+    //   （不和启动的那一页抢）。
+    // - 顺序：离选中的那一个最近的先（一样近的按标签页的顺序，左边的先），一次一个：前一个第一次加载完成、或开始后
+    //   restorePreloadTabLimit 秒，才开始下一个。轮到时已经关了、已经加载了（用户先切过去，select(_:) 加载了）的跳过。
+    // - 怎么加载：和 ⌘ 点击链接在后台打开的一样（openLink(_:from:_:) 第 2–4 步）——网页视图放进窗口的容器、在显示着的
+    //   网页视图下面渲染（addBackgroundWebView(_:)，固定在容器现在的大小），盖上新标签页的遮挡（等对话内容），加载，
+    //   加载完成后 backgroundRenderSettle 秒或 backgroundRenderLimit 秒藏起。第一次选中时和别的藏着的一样换上来
+    //   （大小、缩放变了就补排版），不再盖着加载。
+    // - 每开始一个写一行（带它的标签），都轮完写一行。不另看设置：放回本身已经看了“恢复上次的对话”。
+
+    /// 启动的那一页最多等多久、它好了以后再等多久、每一个最多等多久（秒）。只有测试改它们。
+    var restorePreloadLaunchLimit: TimeInterval = 10
+    var restorePreloadDelay: TimeInterval = 3
+    var restorePreloadTabLimit: TimeInterval = 20
+    /// 还没轮到的，按轮到的先后。
+    private var preloadQueue: [TabID] = []
+    /// 在等它第一次加载完成的那一个（启动的那一页，或者正在后台加载的那一个）。
+    private weak var preloadAwaited: ChatTab?
+    /// 排着的下一步（等时限、等 restorePreloadDelay）。
+    private var preloadStep: Task<Void, Never>?
+    /// 等的那一个到了以后做什么。
+    private var preloadNextStep: (@MainActor () -> Void)?
+
+    /// 放回以后（restore(_:)）：排好先后，等启动的那一页第一次加载完成。order 是放回的标签页（不含启动的那一页）。
+    private func preloadRestored(_ order: [ChatTab], launch: ChatTab) {
+        let center = tabs.firstIndex { $0 === launch } ?? 0
+        let indexed = order.compactMap { tab in tabs.firstIndex { $0 === tab }.map { (tab, $0) } }
+        preloadQueue = indexed.sorted { (abs($0.1 - center), $0.1) < (abs($1.1 - center), $1.1) }.map(\.0.id)
+        if launch.page.hasFinishedFirstLoad { return preloadAfterDelay() }
+        awaitFirstLoad(of: launch, limit: restorePreloadLaunchLimit) { [weak self] in self?.preloadAfterDelay() }
+    }
+
+    /// 等 tab 第一次加载完成（preloadTabLoaded(_:)）或 limit 秒，先到的那个，然后 next。
+    private func awaitFirstLoad(of tab: ChatTab, limit: TimeInterval, then next: @escaping @MainActor () -> Void) {
+        preloadAwaited = tab
+        preloadNextStep = next
+        preloadStep?.cancel()
+        preloadStep = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(limit * 1000)))
+            guard !Task.isCancelled, let self else { return }
+            self.preloadStep = nil
+            self.preloadAdvance()
+        }
+    }
+
+    /// 等的那一个到了（加载完成或到时限）：不再等它，做下一步。
+    private func preloadAdvance() {
+        preloadStep?.cancel()
+        preloadStep = nil
+        preloadAwaited = nil
+        let next = preloadNextStep
+        preloadNextStep = nil
+        next?()
+    }
+
+    /// 这组里的页面第一次加载完成（wire(_:) 的加载完成）：是在等的那一个就做下一步。
+    private func preloadTabLoaded(_ tab: ChatTab) {
+        guard preloadAwaited === tab, preloadNextStep != nil else { return }
+        preloadAdvance()
+    }
+
+    /// 启动的那一页好了：等 restorePreloadDelay 秒再开始第一个。
+    private func preloadAfterDelay() {
+        let delay = restorePreloadDelay
+        preloadStep?.cancel()
+        preloadStep = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
+            guard !Task.isCancelled, let self else { return }
+            self.preloadStep = nil
+            self.preloadNext()
+        }
+    }
+
+    /// 开始下一个还在这组里、还没加载的；没有了就写一行，结束。
+    private func preloadNext() {
+        while !preloadQueue.isEmpty {
+            let id = preloadQueue.removeFirst()
+            guard let tab = tabs.first(where: { $0.id == id }), let url = tab.deferredURL else { continue }
+            tab.deferredURL = nil
+            log(tab, "tabs", "放回的标签页在后台加载")
+            // 和 ⌘ 点击链接在后台打开的一样（openLink(_:from:_:) 第 2–4 步）。
+            windowController.addBackgroundWebView(tab.runtime.webView)
+            windowController.beginNewTabCover(for: tab.page, awaitingContent: awaitsConversation(tab, url))
+            tab.runtime.load(url)
+            stopRenderingBehind(tab, after: backgroundRenderLimit, "到时限（\(String(format: "%g", backgroundRenderLimit)) 秒）")
+            watchConversation(tab)
+            awaitFirstLoad(of: tab, limit: restorePreloadTabLimit) { [weak self] in self?.preloadNext() }
+            return
+        }
+        logGroup("tabs", "放回的标签页都加载好了")
+    }
+
     /// 测试用：运行时和适配器已经建好（日志不带标签），加成一个标签页。别的和 add(_:) 一样。
     func add(runtime: WebRuntime, adapter: ChatGPTAdapter) -> ChatTab? {
         add { ChatTab(id: $0, runtime: runtime, adapter: adapter) }
@@ -534,6 +674,8 @@ final class ChatTabs {
             }
             // 这组里的页面加载完成、还没有备用的新对话页：过一会儿建一个（见“备用的新对话页”）。
             if let tab, self.holds(tab) { self.spareMayBeNeeded() }
+            // 放回的标签页在后台加载：等的是这一页就开始下一个。
+            if let tab, self.holds(tab) { self.preloadTabLoaded(tab) }
         }
         // 加载失败时结束启动画面。WebKit 不显示错误页：首次加载失败时窗口里没有页面，
         // 由 WebRuntime 自动重试（退避、限次、断网不发请求），窗口盖“无法连接”提示，⌘R 和提示里的按钮显式加载失败的地址
@@ -593,6 +735,11 @@ final class ChatTabs {
         guard tracksPage(of: tab) else { return }
         let wasNewChat = NavigationPolicy.isNewChatPage(tab.url)
         tab.url = url
+        // 放回的标签页加载中去了新对话页或别的对话：记下的标题不再是这一页的。
+        if tab.restoredTitle != nil, NavigationPolicy.isNewChatPage(url)
+            || NavigationPolicy.conversationID(url).map({ $0 != NavigationPolicy.conversationID(tab.openedURL) }) == true {
+            tab.restoredTitle = nil
+        }
         // 标签上的标题（TabBarRules.displayTitle）：进新对话页时记下那时的网页标题（ChatGPT 不改它），之后还等于它就显示“新聊天”。
         if NavigationPolicy.isNewChatPage(url) {
             if !wasNewChat { tab.titleOnNewChat = tab.title }
@@ -638,6 +785,7 @@ final class ChatTabs {
         if title != tab.titleOnNewChat { tab.titleOnNewChat = nil }
         tab.title = title
         tab.isLoading = isLoading
+        if pageTitle(of: tab) != nil { tab.restoredTitle = nil }
         refreshTabBar()
     }
 
@@ -651,12 +799,15 @@ final class ChatTabs {
         let state = TabMenuRules.State(scope: .chatWindow, launchScreenUp: isLaunchScreenUp, atLimit: list.isFull,
                                        tabCount: tabs.count)
         let items = tabs.map { tab in
-            TabBarModel.Item(id: tab.id, title: TabBarRules.displayTitle(pageTitle: tab.title, isLoading: tab.isLoading,
-                                                                         onNewChatPage: NavigationPolicy.isNewChatPage(tab.url),
-                                                                         staleTitle: tab.titleOnNewChat),
-                             isSelected: tab.id == list.selected)
+            TabBarModel.Item(id: tab.id, title: pageTitle(of: tab) ?? tab.restoredTitle, isSelected: tab.id == list.selected)
         }
         tabBar.update(items: items, newTabButton: TabBarRules.newTabButton(in: state))
+    }
+
+    /// 网页给出的、标签上能显示的标题（TabBarRules.displayTitle）；nil：还没有（加载中、新对话页、只有网站名）。
+    private func pageTitle(of tab: ChatTab) -> String? {
+        TabBarRules.displayTitle(pageTitle: tab.title, isLoading: tab.isLoading, onNewChatPage: NavigationPolicy.isNewChatPage(tab.url),
+                                 staleTitle: tab.titleOnNewChat)
     }
 
     /// 聚焦选中的标签页的输入框：窗口级的请求，选中的标签页在调用这一刻读。
@@ -724,6 +875,13 @@ final class ChatTabs {
         refreshTabBar()
         log(tab, "tabs", "选中")
         if playingBehind === tab { playingBehind = nil }
+        // 重启后放回、还没加载的：现在加载，和 ⇧⌘ 点击链接打开的一样先盖着等对话内容。
+        if let url = tab.deferredURL {
+            tab.deferredURL = nil
+            windowController.beginNewTabCover(for: tab.page, awaitingContent: awaitsConversation(tab, url))
+            tab.runtime.load(url)
+            log(tab, "tabs", "放回的标签页第一次显示：开始加载")
+        }
         windowController.display(tab.page, webView: tab.runtime.webView,
                                  beforeCatchUp: { holdBeforeCatchUp(tab) },
                                  laidOut: { [weak self, weak tab] in
@@ -1666,4 +1824,16 @@ final class ChatTabs {
         onTabsChanged?()
     }
     #endif
+}
+
+/// 退出时记下的一个标签页（ChatTabs.savedTabs()）：对话地址（不含 query）和标签上的标题（没有是 nil）。
+struct SavedTab: Equatable {
+    let url: URL
+    let title: String?
+}
+
+/// 退出时记下的标签页，selected 是选中的那一页的位置（它没记就是 nil）。
+struct SavedTabs: Equatable {
+    var tabs: [SavedTab]
+    var selected: Int?
 }
