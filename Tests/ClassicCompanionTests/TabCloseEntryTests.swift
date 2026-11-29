@@ -238,7 +238,7 @@ final class TabCloseEntryTests: XCTestCase {
         rig.tabs.closeTab(b)
         let list = rig.tabs.list, mark = rig.mark()
         rig.tabs.closeTab(b)
-        let stranger = ChatTab.make(id: TabList().selected, diagnostics: Diagnostics(), settings: rig.settings)
+        let stranger = ChatTab.make(id: TabList(capacity: TabList.testCapacity).selected, diagnostics: Diagnostics(), settings: rig.settings)
         rig.tabs.closeTab(stranger)
         XCTAssertEqual(rig.lines(since: mark), [])
         XCTAssertEqual(rig.hidden, [])
@@ -484,7 +484,7 @@ final class TabCloseRig {
     /// tabBar：像 AppDelegate 那样给窗口一个标签栏（和 ChatTabs 用同一个模型），个数变了时按模型显示或藏起它（TabBarTests）。
     /// 不给（默认）：窗口没有标签栏，和阶段 4 以前一样。
     /// capacity：列表的上限（新对话到上限时在当前标签页新建，TabCloseAsyncTests 用 2 让两个标签页就到上限）。
-    init(defaults: UserDefaults, tabBar withTabBar: Bool = false, capacity: Int = TabList.defaultCapacity) {
+    init(defaults: UserDefaults, tabBar withTabBar: Bool = false, capacity: Int = TabList.testCapacity) {
         settings = AppSettings(defaults: defaults)
         appearance = PageAppearance(defaults: defaults)
         let list = TabList(capacity: capacity)

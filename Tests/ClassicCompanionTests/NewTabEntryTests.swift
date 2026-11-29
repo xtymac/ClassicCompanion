@@ -21,7 +21,7 @@ final class NewTabEntryTests: XCTestCase {
     private let chat = URL(string: "https://chatgpt.com/c/abc")!
     private let other = URL(string: "https://chatgpt.com/c/def")!
 
-    private func make(capacity: Int = TabList.defaultCapacity) -> NewTabRig {
+    private func make(capacity: Int = TabList.testCapacity) -> NewTabRig {
         let name = "NewTabEntryTests-\(UUID().uuidString)"
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         let rig = NewTabRig(defaults: UserDefaults(suiteName: name)!, capacity: capacity)
@@ -172,7 +172,7 @@ final class NewTabEntryTests: XCTestCase {
         XCTAssertNotNil(rig.tabs.newTab())
         XCTAssertNotNil(rig.tabs.newTab())
         let d = try XCTUnwrap(rig.tabs.newTab())
-        XCTAssertEqual(rig.tabs.list.tabs.count, TabList.defaultCapacity)
+        XCTAssertEqual(rig.tabs.list.tabs.count, TabList.testCapacity)
         let window = rig.windowState(), list = rig.tabs.list
         var mark = rig.mark()
         XCTAssertNil(rig.tabs.newTab())

@@ -8,7 +8,7 @@ import Testing
 
     /// `count` 个标签页，选中从左数第 `chosen` 个（0 起）。
     func list(_ count: Int, selected chosen: Int) -> TabList {
-        var list = TabList()
+        var list = TabList(capacity: TabList.testCapacity)
         for _ in 1..<count { _ = list.append() }
         _ = list.select(list.tabs[chosen])
         return list
@@ -37,6 +37,10 @@ import Testing
         ("2", 19, [.command], .position(2), "⌘2"),
         ("3", 20, [.command], .position(3), "⌘3"),
         ("4", 21, [.command], .position(4), "⌘4"),
+        ("5", 23, [.command], .position(5), "⌘5"),
+        ("6", 22, [.command], .position(6), "⌘6"),
+        ("7", 26, [.command], .position(7), "⌘7"),
+        ("8", 28, [.command], .position(8), "⌘8"),
         ("9", 25, [.command], .last, "⌘9"),
         // 数字按键位：法文 AZERTY 上不按 ⇧ 是“&”“é”“\"”“'”“ç”，没有字符也一样。
         ("&", 18, [.command], .position(1), "⌘1"),
@@ -50,6 +54,7 @@ import Testing
         ("2", 84, [.command, .numericPad], .position(2), "⌘2（小键盘）"),
         ("3", 85, [.command, .numericPad], .position(3), "⌘3（小键盘）"),
         ("4", 86, [.command, .numericPad], .position(4), "⌘4（小键盘）"),
+        ("8", 91, [.command, .numericPad], .position(8), "⌘8（小键盘）"),
         ("9", 92, [.command, .numericPad], .last, "⌘9（小键盘）"),
         ("1", 83, [.command], .position(1), "⌘1（小键盘）"),
         ("9", 92, [.command], .last, "⌘9（小键盘）"),
@@ -98,19 +103,17 @@ import Testing
         }
     }
 
-    /// 别的键：⌘5–⌘8、⌘0（主键盘和小键盘）、纯 ⌘[ ⌘]（后退、前进）、⇧⌘ 的数字、别的字母、没有字符、
+    /// 别的键：⌘0（主键盘和小键盘）、纯 ⌘[ ⌘]（后退、前进）、⇧⌘ 的数字、别的字母、没有字符、
     /// 别的键打出的数字字符（数字只认键位）、不是 Tab 键的制表字符：都不是。
     @Test func otherKeysAreNotTabKeys() {
         let others: [(String?, UInt16, M)] = [
-            ("5", 23, [.command]), ("6", 22, [.command]), ("7", 26, [.command]), ("8", 28, [.command]), ("0", 29, [.command]),
-            ("5", 87, [.command, .numericPad]), ("6", 88, [.command, .numericPad]), ("7", 89, [.command, .numericPad]),
-            ("8", 91, [.command, .numericPad]), ("0", 82, [.command, .numericPad]),
+            ("0", 29, [.command]), ("0", 82, [.command, .numericPad]),
             ("[", 33, [.command]), ("]", 30, [.command]),
             ("!", 18, [.command, .shift]), ("(", 25, [.command, .shift]), ("1", 18, [.command, .shift]),
             ("n", 45, [.command]), ("r", 15, [.command]), ("f", 3, [.command, .control]), ("q", 12, [.command]),
             ("z", 6, [.command, .shift]), ("r", 15, [.command, .shift]),
             (nil, 17, [.command]), (nil, 13, [.command]), ("", 17, [.command]),
-            ("1", 0, [.command]), ("2", 12, [.command]), ("4", 37, [.command]), ("9", 23, [.command]), ("1", 23, [.command]),
+            ("1", 0, [.command]), ("2", 12, [.command]), ("4", 37, [.command]), ("9", 29, [.command]), ("1", 29, [.command]),
             ("\t", 0, [.control]), ("\u{19}", 0, [.control, .shift]),
             ("tt", 17, [.command]),
             // 方括号只按字符、只认 ⇧⌘：德文等要按 ⌥ 才打得出方括号的布局上不认，方括号的键位打出别的字符也不认。
@@ -182,7 +185,7 @@ import Testing
         #expect(TabKeys.keyAction(.position(1), inWindow, list: two) == .select(two.tabs[0]))
         #expect(TabKeys.keyAction(.next, inWindow, list: two) == .select(two.tabs[0]), "最右之后回到最左")
         #expect(TabKeys.keyAction(.last, inWindow, list: two) == .swallow, "已经是最后一个")
-        let one = TabList()
+        let one = TabList(capacity: TabList.testCapacity)
         #expect(TabKeys.keyAction(.next, inWindow, list: one) == .swallow, "只有一个：下一个吃掉")
         #expect(TabKeys.keyAction(.previous, inWindow, list: one) == .swallow)
         #expect(TabKeys.keyAction(.closeTab, inWindow, list: one) == .closeTab, "只有一个时的 ⌘W 照常交给关闭（它隐藏窗口）")

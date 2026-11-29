@@ -68,7 +68,8 @@ final class TabKeyTests: XCTestCase {
         try press(rig, "{", kVK_ANSI_LeftBracket, [.command, .shift])
     }
     private func commandDigit(_ rig: TabCloseRig, _ digit: Int) throws -> Bool {
-        let codes = [1: kVK_ANSI_1, 2: kVK_ANSI_2, 3: kVK_ANSI_3, 4: kVK_ANSI_4, 5: kVK_ANSI_5, 9: kVK_ANSI_9]
+        let codes = [1: kVK_ANSI_1, 2: kVK_ANSI_2, 3: kVK_ANSI_3, 4: kVK_ANSI_4, 5: kVK_ANSI_5, 6: kVK_ANSI_6,
+                     7: kVK_ANSI_7, 8: kVK_ANSI_8, 9: kVK_ANSI_9]
         return try press(rig, "\(digit)", try XCTUnwrap(codes[digit]), .command)
     }
 
@@ -290,12 +291,15 @@ final class TabKeyTests: XCTestCase {
 
     // MARK: - 数字键按键位（用户 11-20 定）
 
-    /// 数字键的键码就是 Carbon 的常量：主键盘 kVK_ANSI_1–4、9，小键盘 kVK_ANSI_Keypad1–4、9。
+    /// 数字键的键码就是 Carbon 的常量：主键盘 kVK_ANSI_1–9，小键盘 kVK_ANSI_Keypad1–9。
     func testDigitKeyCodesAreTheCarbonConstants() {
         XCTAssertEqual(TabKeys.digitKeyCodes, [UInt16(kVK_ANSI_1): 1, UInt16(kVK_ANSI_2): 2, UInt16(kVK_ANSI_3): 3,
-                                               UInt16(kVK_ANSI_4): 4, UInt16(kVK_ANSI_9): 9])
+                                               UInt16(kVK_ANSI_4): 4, UInt16(kVK_ANSI_5): 5, UInt16(kVK_ANSI_6): 6,
+                                               UInt16(kVK_ANSI_7): 7, UInt16(kVK_ANSI_8): 8, UInt16(kVK_ANSI_9): 9])
         XCTAssertEqual(TabKeys.keypadDigitKeyCodes, [UInt16(kVK_ANSI_Keypad1): 1, UInt16(kVK_ANSI_Keypad2): 2,
                                                      UInt16(kVK_ANSI_Keypad3): 3, UInt16(kVK_ANSI_Keypad4): 4,
+                                                     UInt16(kVK_ANSI_Keypad5): 5, UInt16(kVK_ANSI_Keypad6): 6,
+                                                     UInt16(kVK_ANSI_Keypad7): 7, UInt16(kVK_ANSI_Keypad8): 8,
                                                      UInt16(kVK_ANSI_Keypad9): 9])
     }
 
@@ -313,13 +317,13 @@ final class TabKeyTests: XCTestCase {
         }
         XCTAssertEqual(tabKeyLines(rig, after: keys), ["⌘1", "⌘9", "⌘2", "⌘4", "⌘3"].map { "标签页按键 \($0)" })
         let list = rig.tabs.list
-        XCTAssertFalse(try press(rig, "1", kVK_ANSI_5, .command), "别的键打出“1”")
+        XCTAssertFalse(try press(rig, "1", kVK_ANSI_0, .command), "别的键打出“1”")
         XCTAssertFalse(try press(rig, "1", kVK_ANSI_1, [.command, .shift]), "⇧⌘ 加数字键")
-        XCTAssertFalse(try press(rig, "5", kVK_ANSI_5, .command), "⌘5")
+        XCTAssertFalse(try press(rig, "0", kVK_ANSI_0, .command), "⌘0")
         XCTAssertEqual(rig.tabs.list, list)
     }
 
-    /// 小键盘的 ⌘1–⌘4、⌘9（带着小键盘的标志）：和主键盘的一样，包括超出个数时吃掉、什么都不做；小键盘的 5–8、0 不是。
+    /// 小键盘的 ⌘1–⌘9（带着小键盘的标志）：和主键盘的一样，包括超出个数时吃掉、什么都不做；小键盘的 0 不是。
     /// 日志里写“⌘N（小键盘）”。
     func testKeypadNumberKeysActLikeTheTopRow() throws {
         let rig = make()
@@ -335,8 +339,7 @@ final class TabKeyTests: XCTestCase {
         XCTAssertEqual(tabKeyLines(rig, after: keys), [
             "标签页按键 ⌘1（小键盘）", "标签页按键 ⌘9（小键盘）", "标签页按键 ⌘3（小键盘）：没有可切换到的标签页，按键不交给网页",
         ])
-        for (characters, code) in [("5", kVK_ANSI_Keypad5), ("6", kVK_ANSI_Keypad6), ("7", kVK_ANSI_Keypad7),
-                                   ("8", kVK_ANSI_Keypad8), ("0", kVK_ANSI_Keypad0)] {
+        for (characters, code) in [("0", kVK_ANSI_Keypad0)] {
             XCTAssertFalse(try press(rig, characters, code, [.command, .numericPad]), "小键盘 \(characters)")
         }
         XCTAssertFalse(try press(rig, "1", kVK_ANSI_Keypad1, [.command, .shift, .numericPad]), "⇧⌘ 加小键盘")
@@ -422,7 +425,7 @@ final class TabKeyTests: XCTestCase {
          ("1", kVK_ANSI_1, .command), ("2", kVK_ANSI_2, .command), ("4", kVK_ANSI_4, .command), ("9", kVK_ANSI_9, .command)]
     }
 
-    /// 不是标签页的键：照原来交给网页（⌘N、⌘R 由菜单，⌘5 没有，带 ⌥ 的、纯 Tab、Esc）。
+    /// 不是标签页的键：照原来交给网页（⌘N、⌘R 由菜单，⌘0 没有，带 ⌥ 的、纯 Tab、Esc）。
     /// 纯 ⌘[ ⌘] 是后退前进，也不是标签页的键，但窗口在原生层吃掉它们（HistoryNavigation.keyAction），这里另外核对：
     /// 不动标签页、不写标签页的日志。
     func testOtherKeysPassUntouched() throws {
@@ -434,7 +437,7 @@ final class TabKeyTests: XCTestCase {
         }
         let others: [(String, Int, NSEvent.ModifierFlags)] = [
             ("n", kVK_ANSI_N, .command), ("r", kVK_ANSI_R, .command),
-            ("5", kVK_ANSI_5, .command), ("t", kVK_ANSI_T, [.command, .option]),
+            ("0", kVK_ANSI_0, .command), ("t", kVK_ANSI_T, [.command, .option]),
             ("w", kVK_ANSI_W, [.command, .control]), ("\t", kVK_Tab, []), ("\t", kVK_Tab, .option), ("t", kVK_ANSI_T, []),
             ("\u{1b}", kVK_Escape, []),
         ]

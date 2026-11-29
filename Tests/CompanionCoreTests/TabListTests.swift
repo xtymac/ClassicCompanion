@@ -11,7 +11,7 @@ import Testing
     }
 
     /// `count` 个标签页，选中最右的那个（和连按 ⌘T 一样）。
-    func list(_ count: Int, capacity: Int = TabList.defaultCapacity) -> TabList {
+    func list(_ count: Int, capacity: Int = TabList.testCapacity) -> TabList {
         var list = TabList(capacity: capacity)
         for _ in 1..<count {
             _ = list.append()
@@ -38,7 +38,7 @@ import Testing
     // MARK: 开始和新增
 
     @Test func startsWithOneSelectedTab() {
-        let l = TabList()
+        let l = TabList(capacity: TabList.testCapacity)
         #expect(l.tabs.count == 1)
         #expect(l.selected == l.tabs[0])
         #expect(l.capacity == 4)
@@ -47,8 +47,18 @@ import Testing
         #expect(l.recentlyClosed.limit == 10)
     }
 
-    @Test func appendAddsAtTheRightAndSelects() throws {
+    /// 默认上限 8 个（用户 11-27：4 个不够）。别的测试按 4 个写（TabList.testCapacity）。
+    @Test func testDefaultCapacityIsEight() throws {
         var l = TabList()
+        #expect(l.capacity == 8)
+        for _ in 1..<8 { #expect(l.append() != .atCapacity) }
+        #expect(l.isFull)
+        #expect(l.append() == .atCapacity)
+        #expect(l.tab(atPosition: 8) == l.tabs[7])
+    }
+
+    @Test func appendAddsAtTheRightAndSelects() throws {
+        var l = TabList(capacity: TabList.testCapacity)
         let first = l.selected
         let second = try #require(added(l.append()))
         #expect(l.tabs == [first, second])
@@ -61,7 +71,7 @@ import Testing
     }
 
     @Test func appendInTheBackgroundKeepsTheSelection() throws {
-        var l = TabList()
+        var l = TabList(capacity: TabList.testCapacity)
         let first = l.selected
         let background = try #require(added(l.append(select: false)))
         #expect(l.tabs == [first, background])
@@ -149,7 +159,7 @@ import Testing
     }
 
     @Test func theOnlyTabIsNotClosed() {
-        var l = TabList()
+        var l = TabList(capacity: TabList.testCapacity)
         let before = l
         #expect(l.close(l.selected, url: conversation(1)) == .onlyTab)
         #expect(l == before, "列表不变，也不记入最近关闭")
@@ -229,7 +239,7 @@ import Testing
     }
 
     @Test func oneTabCannotSwitch() {
-        var l = TabList()
+        var l = TabList(capacity: TabList.testCapacity)
         let only = l.selected
         #expect(l.selectNext() == false)
         #expect(l.selectPrevious() == false)
@@ -321,7 +331,7 @@ import Testing
     }
 
     @Test func withOneTabEveryQueryNamesTheSelectedTab() {
-        let l = TabList()
+        let l = TabList(capacity: TabList.testCapacity)
         #expect(l.nextTab == l.selected)
         #expect(l.previousTab == l.selected)
         #expect(l.lastTab == l.selected)
@@ -460,7 +470,7 @@ import Testing
     }
 
     @Test func nothingToReopen() {
-        var l = TabList()
+        var l = TabList(capacity: TabList.testCapacity)
         #expect(l.reopen() == .nothingToReopen)
 
         var full = list(4)
@@ -536,7 +546,7 @@ import Testing
 
     /// 只有一个标签页：放在它右边，不选中。
     @Test func insertRightOfTheOnlyTab() throws {
-        var l = TabList()
+        var l = TabList(capacity: TabList.testCapacity)
         let first = l.selected
         let new = try #require(inserted(l.insert(rightOf: first)))
         #expect(l.tabs == [first, new])

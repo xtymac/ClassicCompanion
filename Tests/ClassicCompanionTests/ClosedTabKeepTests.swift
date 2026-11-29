@@ -17,7 +17,7 @@ final class ClosedTabKeepTests: XCTestCase {
     private let chat = URL(string: "https://chatgpt.com/c/abc")!
     private let other = URL(string: "https://chatgpt.com/c/def")!
 
-    private func make(capacity: Int = TabList.defaultCapacity) -> TabCloseRig {
+    private func make(capacity: Int = TabList.testCapacity) -> TabCloseRig {
         let name = "ClosedTabKeepTests-\(UUID().uuidString)"
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         let rig = TabCloseRig(defaults: UserDefaults(suiteName: name)!, capacity: capacity)

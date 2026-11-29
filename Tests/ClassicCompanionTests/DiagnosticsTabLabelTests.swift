@@ -30,7 +30,7 @@ final class DiagnosticsTabLabelTests: XCTestCase {
 
     /// 标签 1 和标签 2 的标识（TabList 发的，和正式运行一样）。
     private func twoTabs() -> (TabID, TabID) {
-        var list = TabList()
+        var list = TabList(capacity: TabList.testCapacity)
         let one = list.selected
         guard case .added(let two) = list.append(select: false) else { fatalError("加得进") }
         return (one, two)

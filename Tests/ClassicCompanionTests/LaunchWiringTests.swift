@@ -50,7 +50,7 @@ final class LaunchWiringTests: XCTestCase {
         XCTAssertTrue(rig.tab.page === rig.controller.page)
         XCTAssertTrue(rig.controller.webView === rig.tab.runtime.webView)
         XCTAssertTrue(rig.tabs.selected === rig.tab)
-        XCTAssertEqual(rig.tab.id, TabList().selected)
+        XCTAssertEqual(rig.tab.id, TabList(capacity: TabList.testCapacity).selected)
     }
 
     // MARK: 1. 冷启动：提交、留着提示、加载完成
@@ -486,7 +486,7 @@ private final class Rig {
 
     init(defaults: UserDefaults, tagged: Bool) {
         settings = AppSettings(defaults: defaults)
-        let id = TabList().selected
+        let id = TabList(capacity: TabList.testCapacity).selected
         let runtime = WebRuntime(diagnostics: diagnostics, settings: settings, recovery: LoadRecovery(backoff: [60]),
                                  watchesNetwork: false, tab: tagged ? id : nil)
         // 网页视图报深色：日志里写“深色”，看得出加载完成时报的是这个标签页的网页视图的颜色。窗口建好之前设，窗口不会看到变化。
@@ -499,7 +499,7 @@ private final class Rig {
         // 解除启动保护后等颜色变化的时限放长：它到点写的日志不在这些测试的时间线里。
         controller.pageColorSettleLimit = 60
         runtime.loadRequest = { [weak self] request in self?.loaded.append(request.url!) }
-        tabs = ChatTabs(list: TabList(), tab: tab, windowController: controller, diagnostics: diagnostics,
+        tabs = ChatTabs(list: TabList(capacity: TabList.testCapacity), tab: tab, windowController: controller, diagnostics: diagnostics,
                         network: network,
                         hideWindow: { [weak self] reason in self?.timeline.append("隐藏窗口：\(reason)") },
                         focusInput: { [weak self] adapter in

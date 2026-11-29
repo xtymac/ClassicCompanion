@@ -30,7 +30,7 @@ final class TabEventOwnershipTests: XCTestCase {
     private let other = URL(string: "https://chatgpt.com/c/def")!
 
     /// capacity：新对话的几条用 2（B、A 就到上限），新对话才在选中的标签页里新建（有空位时它开在新标签页，见 NewChatTabTests）。
-    private func makeRig(backoffA: [TimeInterval] = [60], capacity: Int = TabList.defaultCapacity) -> TwoTabs {
+    private func makeRig(backoffA: [TimeInterval] = [60], capacity: Int = TabList.testCapacity) -> TwoTabs {
         let name = "TabEventOwnershipTests-\(UUID().uuidString)"
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         let rig = TwoTabs(defaults: UserDefaults(suiteName: name)!, backoffA: backoffA, capacity: capacity)
@@ -1372,7 +1372,7 @@ private final class TwoTabs {
     }
 
     /// capacity：列表的上限（新对话的测试用 2，见 TabEventOwnershipTests.makeRig）。
-    init(defaults: UserDefaults, backoffA: [TimeInterval], capacity: Int = TabList.defaultCapacity) {
+    init(defaults: UserDefaults, backoffA: [TimeInterval], capacity: Int = TabList.testCapacity) {
         settings = AppSettings(defaults: defaults)
         appearance = PageAppearance(defaults: defaults)
         let runtimeB = WebRuntime(diagnostics: diagnostics, settings: settings, recovery: LoadRecovery(backoff: [60]),

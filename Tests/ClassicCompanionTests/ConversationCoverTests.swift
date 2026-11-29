@@ -373,7 +373,7 @@ private final class ConversationRig {
         defaults.set([rgb.redComponent, rgb.greenComponent, rgb.blueComponent].map(Double.init), forKey: "pageBackgroundRGB")
         settings = AppSettings(defaults: defaults)
         appearance = PageAppearance(defaults: defaults)
-        let list = TabList()
+        let list = TabList(capacity: TabList.testCapacity)
         first = Self.pin(ChatTab.make(id: list.selected, diagnostics: diagnostics, settings: settings))
         controller = ChatWindowController(webView: first.runtime.webView,
                                           toolbar: Color.clear.frame(height: WebBar.height).frame(maxWidth: .infinity),

@@ -119,7 +119,7 @@ final class TabBarTests: XCTestCase {
         let name = "TabBarTests-\(UUID().uuidString)"
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         let appearance = PageAppearance(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
-        var list = TabList()
+        var list = TabList(capacity: TabList.testCapacity)
         var ids = [list.selected]
         for _ in 0..<3 {
             guard case .added(let id) = list.append(select: false) else { return XCTFail("加不进去") }

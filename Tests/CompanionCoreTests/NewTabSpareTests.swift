@@ -34,7 +34,7 @@ final class NewTabSpareTests: XCTestCase {
 
     /// 作废的标识不复用：之后新增的拿下一个序号。
     func testADroppedReservationIsNotReused() {
-        var list = TabList()
+        var list = TabList(capacity: TabList.testCapacity)
         let reserved = list.reserveID()
         list.dropReserved(reserved)
         XCTAssertFalse(list.isReserved(reserved))

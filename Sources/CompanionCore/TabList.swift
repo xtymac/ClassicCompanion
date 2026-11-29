@@ -10,11 +10,11 @@ public struct TabID: Hashable, Sendable {
 /// 不碰 AppKit / WebKit，不写日志，不持久化：退出应用即清空。
 ///
 /// - 列表里至少有一个标签页，总有一个选中项。开始时只有启动时的那一个。
-/// - 上限默认 4 个（可用性决定，不是内存上限）。到上限时新增和重新打开都被拒绝，调用方显示上限提示。
+/// - 上限默认 8 个（可用性决定，不是内存上限；用户 11-27：4 个不够）。到上限时新增和重新打开都被拒绝，调用方显示上限提示。
 /// - 新增放在最右。⌘ 点击、⇧⌘ 点击聊天链接打开的放在来源标签页的紧右边（D12，`insert(rightOf:)`）。
 /// - 关闭选中的标签页后选右边的邻居，没有就选左边。
 /// - 只剩一个标签页时不关闭，由调用方处理（⌘W 隐藏窗口，不释放该页）。
-/// - 上一个 / 下一个到头绕回；⌘1–⌘4 选第 N 个，⌘9 选最后一个。
+/// - 上一个 / 下一个到头绕回；⌘1–⌘8 选第 N 个，⌘9 选最后一个。
 /// - 关闭时只记普通对话地址和位置（见 `RecentlyClosedTabs`）；⇧⌘T 先打开最近关闭的那条，放回原位置并选中。
 /// - 最近关闭的那一个标签页可以留着（`kept`，最多一个，`close(_:url:keep:)`）：调用方不马上释放它，`closedTabKeepSeconds`
 ///   秒内 ⇧⌘T 把它原样放回（`.broughtBack`），之后调用方释放它（`dropKept()`），⇧⌘T 照记录重新加载。
@@ -57,7 +57,7 @@ public struct TabList: Equatable, Sendable {
         public let recorded: Bool
     }
 
-    public static let defaultCapacity = 4
+    public static let defaultCapacity = 8
     /// 关闭的标签页留多久（秒）：这么久之内 ⇧⌘T 原样放回，之后调用方释放它（用户 11-24 定，一个常量，没有设置）。
     public static let closedTabKeepSeconds: TimeInterval = 60
 
@@ -211,7 +211,7 @@ public struct TabList: Equatable, Sendable {
         tabs[(selectedIndex - 1 + tabs.count) % tabs.count]
     }
 
-    /// ⌘1–⌘4：从左数第 `position` 个（1 起）。没有这个标签页时是 nil：计划没写，取什么都不做的读法（不改选最后一个）。
+    /// ⌘1–⌘8：从左数第 `position` 个（1 起）。没有这个标签页时是 nil：计划没写，取什么都不做的读法（不改选最后一个）。
     public func tab(atPosition position: Int) -> TabID? {
         guard (1...tabs.count).contains(position) else { return nil }
         return tabs[position - 1]

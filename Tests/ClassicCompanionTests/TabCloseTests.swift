@@ -26,7 +26,7 @@ final class TabCloseTests: XCTestCase {
     private let white = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
 
     /// capacity：新对话的那一条用 3（B、A、C 就到上限），新对话才在选中的 C 里新建（有空位时它开在新标签页，见 NewChatTabTests）。
-    private func makeRig(backoffA: [TimeInterval] = [60], capacity: Int = TabList.defaultCapacity) -> ClosingTabs {
+    private func makeRig(backoffA: [TimeInterval] = [60], capacity: Int = TabList.testCapacity) -> ClosingTabs {
         let name = "TabCloseTests-\(UUID().uuidString)"
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         let rig = ClosingTabs(defaults: UserDefaults(suiteName: name)!, backoffA: backoffA, capacity: capacity)
@@ -185,7 +185,7 @@ final class TabCloseTests: XCTestCase {
         XCTAssertEqual(rig.diagnosticsA.entries.count, countA)
         assertUntouched(rig, before, "关两遍")
 
-        let stranger = ChatTab(id: TabList().selected, runtime: WebRuntime(diagnostics: Diagnostics(), settings: rig.settings,
+        let stranger = ChatTab(id: TabList(capacity: TabList.testCapacity).selected, runtime: WebRuntime(diagnostics: Diagnostics(), settings: rig.settings,
                                                                            watchesNetwork: false),
                                adapter: ChatGPTAdapter(webView: WKWebView(), diagnostics: Diagnostics(), settings: rig.settings))
         rig.tabs.close(stranger)
@@ -382,7 +382,7 @@ private final class ClosingTabs {
     private var watch: AnyCancellable?
 
     /// capacity：列表的上限（新对话的测试用 3，见 TabCloseTests.makeRig）。
-    init(defaults: UserDefaults, backoffA: [TimeInterval], capacity: Int = TabList.defaultCapacity) {
+    init(defaults: UserDefaults, backoffA: [TimeInterval], capacity: Int = TabList.testCapacity) {
         settings = AppSettings(defaults: defaults)
         appearance = PageAppearance(defaults: defaults)
         let runtimeB = WebRuntime(diagnostics: diagnostics, settings: settings, recovery: LoadRecovery(backoff: [60]),

@@ -39,7 +39,7 @@ struct KeyPress {
 }
 
 extension TabKeys.Modifiers {
-    /// 按键的修饰键：⌘⇧⌃⌥ 照搬，大写锁定不算，小键盘的标志是 numericPad（只有小键盘的 1–4、9 容许它），
+    /// 按键的修饰键：⌘⇧⌃⌥ 照搬，大写锁定不算，小键盘的标志是 numericPad（只有小键盘的 1–9 容许它），
     /// 别的（fn、帮助键）算作 other。所以纯 ⌘W 认法和原来一样（去掉大写锁定以后正好是 ⌘）。
     init(_ flags: NSEvent.ModifierFlags) {
         let pressed = flags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)

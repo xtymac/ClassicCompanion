@@ -23,7 +23,7 @@ final class TabSwitchPaintTests: XCTestCase {
     override func setUp() async throws {
         let name = "TabSwitchPaintTests-\(UUID().uuidString)"
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        var list = TabList()
+        var list = TabList(capacity: TabList.testCapacity)
         var ids = [list.selected]
         for _ in 0..<2 {
             guard case .added(let id) = list.append(select: false) else { preconditionFailure("加得进") }
