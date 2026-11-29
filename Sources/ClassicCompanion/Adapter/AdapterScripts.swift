@@ -260,6 +260,76 @@ enum AdapterScripts {
     })();
     """
 
+    /// 朗读开头不被跳过（#22）。官方页面先调用 play()、音频数据后到；WebKit 这时一有数据就让播放时间走起来，
+    /// 而音频输出要约 0.2 秒才真正出声，开头这一段就被跳过。这里让“还没有数据的 play()”等到数据到了（canplay）
+    /// 再过 30 毫秒才真正开始：这样 WebKit 先备好输出再走时间，从头出声。只管从头开始、来源是边下边播
+    /// （MediaSource）的 audio：为此记下 URL.createObjectURL(MediaSource) 给出的地址。同一条回答再听一遍时页面
+    /// 直接播已存好的整段音频，那条路不能拦（拦了页面会立刻取消并提示无法朗读），原样放行。
+    /// 8 秒没等到数据就照常开始。期间页面调用 pause() 或换来源：按被打断处理（和原来的 play() 一样拒绝）。
+    /// 跑在页面自己的环境里（朗读用的播放器不在文档里，只能在这里接住 play()）。不读正文、地址和音频内容。
+    /// window[Symbol.for('cc.readAloudCleanStart')]() 还原。
+    static let readAloudCleanStartUserScript = """
+    (() => {
+      const KEY = Symbol.for('cc.readAloudCleanStart');
+      if (window[KEY]) return;
+      const proto = HTMLMediaElement.prototype, play = proto.play, pause = proto.pause;
+      const held = new WeakMap();
+      const create = URL.createObjectURL, revoke = URL.revokeObjectURL;
+      const streams = new Set();
+      const isStream = (o) => {
+        try {
+          return (typeof MediaSource === 'function' && o instanceof MediaSource)
+            || (typeof ManagedMediaSource === 'function' && o instanceof ManagedMediaSource);
+        } catch (e) { return false; }
+      };
+      URL.createObjectURL = function (o) {
+        const url = Reflect.apply(create, this, arguments);
+        if (isStream(o)) { if (streams.size > 50) streams.clear(); streams.add(url); }
+        return url;
+      };
+      URL.revokeObjectURL = function (url) {
+        streams.delete(url);
+        return Reflect.apply(revoke, this, arguments);
+      };
+      const release = (el, cancelled) => {
+        const h = held.get(el);
+        if (!h) return;
+        held.delete(el);
+        clearTimeout(h.timer);
+        el.removeEventListener('canplay', h.go);
+        el.removeEventListener('emptied', h.drop);
+        if (cancelled) h.reject(new DOMException('The play() request was interrupted.', 'AbortError'));
+        else Reflect.apply(play, el, []).then(h.resolve, h.reject);
+      };
+      proto.play = function () {
+        let hold = false;
+        try {
+          hold = this instanceof HTMLAudioElement && this.paused && this.readyState < 3
+            && this.currentTime === 0 && streams.has(this.src);
+        } catch (e) { hold = false; }
+        if (!hold) return Reflect.apply(play, this, arguments);
+        const waiting = held.get(this);
+        if (waiting) return waiting.promise;
+        const h = { go: () => { clearTimeout(h.timer); h.timer = setTimeout(() => release(this, false), 30); }, drop: () => release(this, true) };
+        h.promise = new Promise((resolve, reject) => { h.resolve = resolve; h.reject = reject; });
+        h.timer = setTimeout(h.go, 8000);
+        this.addEventListener('canplay', h.go);
+        this.addEventListener('emptied', h.drop);
+        held.set(this, h);
+        return h.promise;
+      };
+      proto.pause = function () {
+        release(this, true);
+        return Reflect.apply(pause, this, arguments);
+      };
+      window[KEY] = () => {
+        proto.play = play; proto.pause = pause;
+        URL.createObjectURL = create; URL.revokeObjectURL = revoke;
+        delete window[KEY];
+      };
+    })();
+    """
+
     /// 聚焦官方输入框。页面有对话框或其他输入控件已获焦点时不抢焦点（例如登录框）。
     /// 官方“新对话”入口：点击后由官方页面在页内切换，不重新加载。
     /// data-testid 和 href 不随界面语言变化，`a[href="/"]` 是结构兜底。只统计命中数，不读文字。
