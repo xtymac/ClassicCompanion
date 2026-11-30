@@ -35,6 +35,68 @@ final class TabCatchUpTests: XCTestCase {
         while !condition(), Date() < deadline { try await pause(0.02) }
     }
 
+    // MARK: - 藏着的在后台重新排版（用户 11-30）
+
+    /// 藏着时窗口变大了：在后台排 w0——改成现在的大小、不藏起、在显示着的下面，排版记作不知道；排好后记下新的大小、藏起。
+    /// 再显示它不用补排版。
+    func testAHiddenPageIsLaidOutBehindAtTheNewSize() throws {
+        let rig = make()
+        rig.display(1)
+        XCTAssertFalse(rig.controller.hiddenNeedsLayout(rig.views[0]), "大小没变")
+        rig.grow()
+        XCTAssertTrue(rig.controller.hiddenNeedsLayout(rig.views[0]))
+        XCTAssertFalse(rig.controller.hiddenNeedsLayout(rig.views[1]), "显示着的")
+        XCTAssertFalse(rig.controller.hiddenNeedsLayout(rig.views[2]), "从没放进来的")
+        let pass = try XCTUnwrap(rig.controller.beginHiddenLayout(rig.views[0]))
+        XCTAssertEqual(pass.size, rig.containerSize)
+        XCTAssertFalse(rig.views[0].isHidden)
+        XCTAssertEqual(rig.views[0].frame.size, rig.containerSize)
+        XCTAssertTrue(rig.controller.webView === rig.views[1])
+        XCTAssertTrue(rig.views[0].superview?.subviews.last === rig.views[1], "显示着的还在最上面")
+        XCTAssertEqual(rig.controller.hiddenLayout(of: rig.views[0]), .unknown)
+        XCTAssertFalse(rig.controller.hiddenNeedsLayout(rig.views[0]), "正在排")
+        XCTAssertTrue(rig.controller.endHiddenLayout(rig.views[0], pass: pass.pass, size: pass.size, laidOut: true))
+        XCTAssertTrue(rig.views[0].isHidden)
+        XCTAssertEqual(rig.controller.hiddenLayout(of: rig.views[0]), .laidOut(rig.containerSize, 1))
+        rig.display(0)
+        XCTAssertFalse(rig.controller.isCatchingUp)
+        XCTAssertTrue(rig.prepares.isEmpty)
+        XCTAssertEqual(rig.events, ["排好 p1", "排好 p0"])
+    }
+
+    /// 到时限没排好：藏起，不记；再显示时照原来补排版。
+    func testAHiddenLayoutThatTimesOutLeavesThePageToCatchUp() throws {
+        let rig = make()
+        rig.display(1)
+        rig.grow()
+        let pass = try XCTUnwrap(rig.controller.beginHiddenLayout(rig.views[0]))
+        XCTAssertFalse(rig.controller.endHiddenLayout(rig.views[0], pass: pass.pass, size: pass.size, laidOut: false))
+        XCTAssertTrue(rig.views[0].isHidden)
+        XCTAssertEqual(rig.controller.hiddenLayout(of: rig.views[0]), .unknown)
+        rig.display(0)
+        XCTAssertTrue(rig.controller.isCatchingUp)
+    }
+
+    /// 排的时候切换过去：照原来补排版；迟到的结束什么都不做。排的时候窗口又变了大小：不记。
+    func testAHiddenLayoutOvertakenByAShowOrAResizeIsNotRecorded() throws {
+        let rig = make()
+        rig.display(1)
+        rig.grow()
+        let pass = try XCTUnwrap(rig.controller.beginHiddenLayout(rig.views[0]))
+        rig.display(0)
+        XCTAssertTrue(rig.controller.isCatchingUp)
+        XCTAssertFalse(rig.controller.endHiddenLayout(rig.views[0], pass: pass.pass, size: pass.size, laidOut: true))
+        XCTAssertFalse(rig.views[0].isHidden)
+        rig.prepares[0].done()
+        // w1 现在藏着、排好了；变大以后在后台排它，排的时候又变大。
+        rig.grow()
+        let second = try XCTUnwrap(rig.controller.beginHiddenLayout(rig.views[1]))
+        rig.grow()
+        XCTAssertFalse(rig.controller.endHiddenLayout(rig.views[1], pass: second.pass, size: second.size, laidOut: true))
+        XCTAssertEqual(rig.controller.hiddenLayout(of: rig.views[1]), .unknown)
+        XCTAssertTrue(rig.views[1].isHidden)
+    }
+
     // MARK: - 要不要补
 
     /// 第一次显示（w1 从没在窗口里）、换回大小和缩放都没变的 w0：不补排版，当场说排好，各一次；不要排版、不盖、不写日志。
@@ -465,6 +527,57 @@ final class TabCatchUpSelectTests: XCTestCase {
         rig.controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: window))
         rig.tabs.select(rig.t[1])
         rig.controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: window))
+    }
+
+    // MARK: - 窗口大小变了以后在后台重新排版（用户 11-30）
+
+    /// 窗口显示着、大小变完：过一会儿把藏着、加载完成的标签页一个一个在后台排好（先记下阅读位置），离选中的近的先；
+    /// 没加载完成的不排。记下的阅读位置留到它再显示时放回（再显示时不用补排版：见窗口那一组的测试）。
+    func testAfterAResizeLoadedHiddenTabsAreLaidOutBehindOneByOne() async throws {
+        let rig = make()
+        rig.tabs.windowIsVisible = { true }
+        rig.tabs.hiddenRelayoutDelay = 0.05
+        var asked: [(String, () -> Void)] = []
+        rig.tabs.prepareHiddenLayout = { tab, size, done in
+            asked.append(("\(tab.id.rawValue) 显示=\(!tab.runtime.webView.isHidden) 大小=\(CatchUpRig.text(size))", done))
+        }
+        rig.t[0].runtime.onURLChange?(chat)
+        let calls = rig.recordReadingPosition()
+        rig.tabs.select(rig.t[1])
+        rig.tabs.select(rig.t[2])
+        rig.t[0].page.hasFinishedFirstLoad = true
+        // 像切模式、拖边那样：变之前、变之后各说一次。
+        rig.controller.onWillChangeLayout?()
+        rig.grow()
+        rig.controller.onDidChangeLayout?()
+        let size = CatchUpRig.text(rig.containerSize)
+        try await waitUntil { asked.count == 1 }
+        XCTAssertEqual(asked.map(\.0), ["1 显示=true 大小=\(size)"], "t2 没加载完成，不排")
+        XCTAssertEqual(calls.list.filter { $0.hasPrefix("记下 1") }.count, 1)
+        asked[0].1()
+        try await waitUntil { rig.controller.hiddenLayout(of: rig.t[0].runtime.webView) == .laidOut(rig.containerSize, 1) }
+        XCTAssertEqual(rig.controller.hiddenLayout(of: rig.t[0].runtime.webView), .laidOut(rig.containerSize, 1))
+        XCTAssertTrue(rig.t[0].runtime.webView.isHidden)
+        try await pause(0.1)
+        XCTAssertEqual(asked.count, 1)
+        XCTAssertNotNil(rig.t[0].pendingReadingRestore, "记下的留到它再显示时放回")
+        XCTAssertEqual(rig.lines(since: 0).last, "[tabs] 在后台按现在的窗口大小重新排版：排好（…ms） 【标签1】")
+    }
+
+    /// 窗口没显示：不排。
+    func testNothingIsLaidOutBehindWhileTheWindowIsNotShown() async throws {
+        let rig = make()
+        rig.tabs.hiddenRelayoutDelay = 0.05
+        var asked = 0
+        rig.tabs.prepareHiddenLayout = { _, _, _ in asked += 1 }
+        rig.tabs.select(rig.t[1])
+        rig.t[0].page.hasFinishedFirstLoad = true
+        // 像切模式、拖边那样：变之前、变之后各说一次。
+        rig.controller.onWillChangeLayout?()
+        rig.grow()
+        rig.controller.onDidChangeLayout?()
+        try await pause(0.3)
+        XCTAssertEqual(asked, 0)
     }
 
     // MARK: - 什么时候放回

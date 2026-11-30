@@ -186,7 +186,10 @@ final class ChatTabs {
         windowController.onReloadRequest = { [weak self] in self?.reloadSelectedTab() }
         windowController.onDidShow = { [weak self] kind in self?.windowDidShow(kind) }
         windowController.onWillChangeLayout = { [weak self] in self?.holdReadingPositionForLayout() }
-        windowController.onDidChangeLayout = { [weak self] in self?.restoreReadingPositionAfterLayout() }
+        windowController.onDidChangeLayout = { [weak self] in
+            self?.restoreReadingPositionAfterLayout()
+            self?.relayoutHiddenTabsSoon()
+        }
         // 切模式时的快照和按目标大小排版：窗口这一刻显示着的页面，也就是这一刻选中的标签页。
         // 切换标签页后的补排版也用这个排版（窗口在显示换上来的页面以后调用，那时选中的已经是它）。
         windowController.onSnapshotPage = { [weak self] done in
@@ -1517,6 +1520,7 @@ final class ChatTabs {
         let tab = selected
         focusInputSoon(for: tab)
         tab.runtime.windowShown(kind)
+        relayoutHiddenTabsSoon()
     }
 
     /// 新对话（⌘N、文件菜单、顶部的按钮、菜单栏图标的菜单，都经 AppDelegate.newChat）：开在新标签页（用户 11-22 定）。
@@ -1669,6 +1673,90 @@ final class ChatTabs {
         let tab = selected
         await PageEvidence.runExperiment(kind, on: evidenceTarget(tab), diagnostics: diagnostics, tab: tab.logTag) {
             self.holds(tab)
+        }
+    }
+
+    // MARK: - 窗口大小变了以后，藏着的标签页在后台重新排版（用户 11-30）
+    //
+    // 用户 11-30：关掉一个标签页，它的文字还停留一会儿才换到下一页。原因：切过窗口模式（或拖过边）以后，别的标签页的排版大小
+    // 和窗口对不上，第一次再显示时要先在露着的页面下面补排版（0.4–1.6 秒）。所以大小变完（onDidChangeLayout）、窗口显示出来
+    // （windowDidShow）以后过 hiddenRelayoutDelay 秒，把要补排版的藏着的标签页一个一个在后台排好：
+    // - 哪些：这组里不选中、第一次加载完成了、不在后台播放声音的，和备用的新对话页；窗口说它要补、现在能排
+    //   （ChatWindowController.hiddenNeedsLayout(_:)）。离选中的近的先，备用页最后。每一轮每个只试一次。
+    // - 怎么排：先记下它的阅读位置（和切换时的补排版一样，holdBeforeCatchUp(_:)，留到它再显示时放回），窗口把它改成现在的大小、
+    //   放在下面渲染（beginHiddenLayout(_:)），让网页按这个大小排版（prepareHiddenLayout，和补排版同一个脚本），排好或
+    //   hiddenRelayoutLimit 秒后结束（endHiddenLayout：排好的记下新的排版大小，再藏起）。
+    // - 窗口没显示（网页不画，排不了）：不排，等窗口显示出来再来。又变了大小：这一轮作废，重新排一轮。
+    // - 排的时候切换过去：照原来补排版（排版记作“不知道”）。
+    // 每排一个写一行（带它的标签；备用页不写）。
+
+    /// 大小变完以后等多久开始、每一个最多等多久（秒）。只有测试改它们。
+    var hiddenRelayoutDelay: TimeInterval = 1.5
+    var hiddenRelayoutLimit: TimeInterval = 3
+    /// 让 tab 的网页按 size 排版，排好时调用（WebRuntime.prepareLayout(size:done:)）。测试换成记录。
+    var prepareHiddenLayout: @MainActor (ChatTab, NSSize, @escaping @MainActor () -> Void) -> Void = {
+        $0.runtime.prepareLayout(size: $1, done: $2)
+    }
+    private var hiddenRelayout: Task<Void, Never>?
+
+    /// 过 hiddenRelayoutDelay 秒开始一轮；已经排着的一轮作废，换成这一轮。
+    private func relayoutHiddenTabsSoon() {
+        hiddenRelayout?.cancel()
+        let delay = hiddenRelayoutDelay
+        hiddenRelayout = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
+            var tried = Set<ObjectIdentifier>()
+            while !Task.isCancelled, let self, self.windowIsVisible(),
+                  let tab = self.nextHiddenTabToRelayout(excluding: tried) {
+                tried.insert(ObjectIdentifier(tab))
+                await self.relayoutBehind(tab)
+            }
+        }
+    }
+
+    /// 下一个要在后台排的：离选中的近的先（一样近的左边的先），备用页最后。
+    private func nextHiddenTabToRelayout(excluding tried: Set<ObjectIdentifier>) -> ChatTab? {
+        let center = tabs.firstIndex { $0.id == list.selected } ?? 0
+        let ordered = tabs.enumerated()
+            .filter { !isSelected($0.element) && $0.element.page.hasFinishedFirstLoad && $0.element.deferredURL == nil
+                && playingBehind !== $0.element }
+            .sorted { (abs($0.offset - center), $0.offset) < (abs($1.offset - center), $1.offset) }
+            .map(\.element)
+        return (ordered + [spare].compactMap { $0 }).first {
+            !tried.contains(ObjectIdentifier($0)) && windowController.hiddenNeedsLayout($0.runtime.webView)
+        }
+    }
+
+    /// 在后台排 tab，等它排好或到时限。
+    private func relayoutBehind(_ tab: ChatTab) async {
+        let isSpare = spare === tab
+        if !isSpare { holdBeforeCatchUp(tab) }
+        let view = tab.runtime.webView
+        guard let (size, pass) = windowController.beginHiddenLayout(view) else { return }
+        let started = clock()
+        let limit = hiddenRelayoutLimit
+        let laidOut: Bool = await withCheckedContinuation { continuation in
+            let once = Once()
+            prepareHiddenLayout(tab, size) { if once.take() { continuation.resume(returning: true) } }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(Int(limit * 1000)))
+                if once.take() { continuation.resume(returning: false) }
+            }
+        }
+        let recorded = windowController.endHiddenLayout(view, pass: pass, size: size, laidOut: laidOut,
+                                                        keepsRendering: playingBehind === tab)
+        guard !isSpare, holds(tab) else { return }
+        let ms = Int(clock().timeIntervalSince(started) * 1000)
+        log(tab, "tabs", "在后台按现在的窗口大小重新排版：\(recorded ? "排好" : laidOut ? "没记下（又变了大小或已经显示）" : "超过时限")（\(ms)ms）")
+    }
+
+    /// 只放行第一次。
+    @MainActor private final class Once {
+        private var taken = false
+        func take() -> Bool {
+            if taken { return false }
+            taken = true
+            return true
         }
     }
 
