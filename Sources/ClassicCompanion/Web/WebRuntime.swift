@@ -211,7 +211,8 @@ final class WebRuntime: NSObject {
         ucc.removeAllUserScripts()
         // Remove the installed listener too when enhancements are disabled.
         webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.(); window.__ccRemoveAutoHide?.()", in: nil, in: .defaultClient) { _ in }
-        webView.evaluateJavaScript("window[Symbol.for('cc.readAloudCleanStart')]?.()", in: nil, in: .page) { _ in }
+        // 后装的先还原：它包在“从头出声”的 play() 外面。
+        webView.evaluateJavaScript("window[Symbol.for('cc.readAloudReleaseMediaKey')]?.(); window[Symbol.for('cc.readAloudCleanStart')]?.()", in: nil, in: .page) { _ in }
         // 此脚本还负责输入法 Esc 和光标保护，不随“Esc 隐藏窗口”开关停用；是否隐藏由原生 escape 消息处理时判断。
         guard settings.webEnhancements else { return }
         let script = WKUserScript(source: AdapterScripts.escapeUserScript,
@@ -225,6 +226,8 @@ final class WebRuntime: NSObject {
                                        forMainFrameOnly: true, in: .defaultClient))
         ucc.addUserScript(WKUserScript(source: AdapterScripts.readAloudCleanStartUserScript, injectionTime: .atDocumentStart,
                                        forMainFrameOnly: true, in: .page))
+        ucc.addUserScript(WKUserScript(source: AdapterScripts.readAloudReleaseMediaKeyUserScript, injectionTime: .atDocumentStart,
+                                       forMainFrameOnly: true, in: .page))
         ucc.addUserScript(WKUserScript(source: AdapterScripts.autoHideUserScript, injectionTime: .atDocumentEnd,
                                        forMainFrameOnly: true, in: .defaultClient))
         // 已加载的页面立即生效
@@ -232,6 +235,7 @@ final class WebRuntime: NSObject {
         webView.evaluateJavaScript(AdapterScripts.quickHideUserScript, in: nil, in: .defaultClient) { _ in }
         webView.evaluateJavaScript(AdapterScripts.readAloudStartUserScript, in: nil, in: .defaultClient) { _ in }
         webView.evaluateJavaScript(AdapterScripts.readAloudCleanStartUserScript, in: nil, in: .page) { _ in }
+        webView.evaluateJavaScript(AdapterScripts.readAloudReleaseMediaKeyUserScript, in: nil, in: .page) { _ in }
         webView.evaluateJavaScript(AdapterScripts.autoHideUserScript, in: nil, in: .defaultClient) { _ in }
     }
 
