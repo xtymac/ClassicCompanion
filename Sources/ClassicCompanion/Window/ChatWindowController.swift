@@ -158,6 +158,8 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     private var layoutChange: LayoutChange?
     /// 进行中的补排版（切换标签页时换上来的网页视图离开时的大小或缩放和现在不同，见 display(_:webView:beforeCatchUp:laidOut:)）。
     private var catchUp: CatchUp?
+    /// 后台排版的编号（beginHiddenLayout(_:)），每开始一次加一。
+    private var hiddenLayoutPasses = 0
     /// 有一次补排版在进行（测试和诊断用）。
     var isCatchingUp: Bool { catchUp != nil }
     /// 切换标签页时先在下面画好再换上来（用户 11-25 报告：切到一阵子没看的标签页时窗口白一下）：藏着的网页视图 WebKit 不画，
@@ -1721,6 +1723,55 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         webContainer.layoutSubtreeIfNeeded()
     }
 
+    // MARK: - 藏着的网页视图在后台重新排版（用户 11-30）
+    //
+    // 窗口大小变过以后，藏着的标签页第一次再显示要先补排版（0.4–1.6 秒，这期间露着的是换下去的那一页；关标签页时
+    // 露着的是刚关掉的那一页）。所以大小变了以后 ChatTabs 在后台一个一个让它们按现在的大小排好（relayoutHiddenTabsSoon()）：
+    // 这里只管窗口这一边——把藏着的网页视图改成现在的大小、放在显示着的下面渲染（藏起的不走 requestAnimationFrame），
+    // 排好以后记下新的排版大小。再显示时大小对得上，就不用补排版。
+
+    /// view 藏在容器里、要补排版（catchUpReason(for:)）、现在可以在后台排：没有在切模式、补排版，它不在下面渲染
+    /// （在后台加载的、在播放声音的有自己的安排）、没有为朗读留着、不是正在等换上去或还盖着的那个。
+    func hiddenNeedsLayout(_ view: WKWebView) -> Bool {
+        guard view !== webView, layoutChange == nil, catchUp == nil,
+              pendingSwap?.cover !== view, pendingSwap?.incoming !== view,
+              let hidden = hiddenWebViews[ObjectIdentifier(view)],
+              !hidden.rendersBehind, !hidden.heldForReadAloud else { return false }
+        return catchUpReason(for: view) != nil
+    }
+
+    /// 开始在后台排 view：改成容器现在的大小，不藏起、留在显示着的网页视图下面渲染，排版记作“不知道”（这时切换过去照常补排版）。
+    /// 返回要排成的大小和这一次的编号（交给 endHiddenLayout）；不用排、现在不能排（hiddenNeedsLayout(_:)）是 nil，什么都不动。
+    /// 不写日志（ChatTabs 写，带标签）。
+    func beginHiddenLayout(_ view: WKWebView) -> (size: NSSize, pass: Int)? {
+        guard hiddenNeedsLayout(view), let old = hiddenWebViews[ObjectIdentifier(view)] else { return nil }
+        webContainer.superview?.layoutSubtreeIfNeeded()
+        let size = webContainer.bounds.size
+        NSLayoutConstraint.deactivate(old.fixed)
+        hideInContainer(view, fill: [], size: size, laidOut: nil, behind: true)
+        hiddenLayoutPasses += 1
+        hiddenWebViews[ObjectIdentifier(view)]?.since = old.since
+        hiddenWebViews[ObjectIdentifier(view)]?.layoutPass = hiddenLayoutPasses
+        webContainer.layoutSubtreeIfNeeded()
+        return (size, hiddenLayoutPasses)
+    }
+
+    /// 后台排版结束（排好了 laidOut、或到时限）。view 还是那一次开始时的样子（没有显示过、没拿出来、没有又开始一次）才动：
+    /// 排好了、容器还是那个大小、没有在切模式：记下它按这个大小和现在的缩放排好了版。然后藏起（keepsRendering：还要在下面渲染，
+    /// 它这期间开始播放声音了）。返回记下了没有。
+    @discardableResult
+    func endHiddenLayout(_ view: WKWebView, pass: Int, size: NSSize, laidOut: Bool, keepsRendering: Bool = false) -> Bool {
+        let id = ObjectIdentifier(view)
+        guard view !== webView, let hidden = hiddenWebViews[id], hidden.layoutPass == pass else { return false }
+        hiddenWebViews[id]?.layoutPass = nil
+        if !keepsRendering { stopRenderingBehind(view) }
+        guard laidOut, layoutChange == nil, webContainer.bounds.size == size else { return false }
+        hiddenWebViews[id] = HiddenWebView(fixed: hidden.fixed, laidOut: LaidOut(size: size, zoom: view.pageZoom),
+                                           since: hidden.since, rendersBehind: hiddenWebViews[id]?.rendersBehind ?? false,
+                                           heldForReadAloud: hiddenWebViews[id]?.heldForReadAloud ?? false)
+        return true
+    }
+
     /// view 是在后台打开、还在显示着的网页视图下面渲染的（addBackgroundWebView(_:) 之后，还没 stopRenderingBehind、显示、拿出来）。
     func isRenderingBehind(_ view: WKWebView) -> Bool {
         hiddenWebViews[ObjectIdentifier(view)]?.rendersBehind == true
@@ -2239,9 +2290,11 @@ private struct HiddenWebView {
     let fixed: [NSLayoutConstraint]
     let laidOut: LaidOut?
     /// 藏起（换下去）的时刻：切换时写日志用（藏了多久）。
-    let since = Date()
+    var since = Date()
     var rendersBehind = false
     var heldForReadAloud = false
+    /// 正在后台按现在的大小重新排版的那一次（beginHiddenLayout(_:)），没有是 nil。
+    var layoutPass: Int?
 }
 
 /// 网页视图排好版时的大小（点）和页面缩放。两样都一样，网页里的排版（CSS 像素的视口）才一样。
