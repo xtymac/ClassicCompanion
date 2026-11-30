@@ -19,6 +19,19 @@ final class ChatWindow: NSPanel {
         onCancel?()
     }
 
+    /// 不是显示着的网页视图（备用的新对话页、在后台打开的标签页、换下去还留在下面的）和它里面的视图不拿键盘焦点。
+    /// 为什么（用户 11-29：新标签页打着字就没反应了，要重新点输入框）：网页自己把焦点放进输入框时，WebKit 会让它的
+    /// 网页视图来拿窗口的键盘焦点，不管它是不是在别的网页视图下面；新增标签页 3 秒后建的下一个备用页加载出来时
+    /// ChatGPT 就这样做。拦在这里（不是网页视图的 acceptsFirstResponder：makeFirstResponder 不看它）。
+    /// 换网页视图时控制器先改 webView、再交键盘焦点，所以换上来的照常拿到。
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        if let webView, var view = responder as? NSView {
+            while !(view is WKWebView), let up = view.superview { view = up }
+            if view is WKWebView, view !== webView { return false }
+        }
+        return super.makeFirstResponder(responder)
+    }
+
     /// 面板默认不能成为主窗口。
     override var canBecomeMain: Bool { true }
 
