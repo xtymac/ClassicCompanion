@@ -330,6 +330,53 @@ enum AdapterScripts {
     })();
     """
 
+    /// 朗读结束后把键盘播放键还给别的应用。WebKit 只要页面里留着一个播过、没静音的 audio，就一直登记为系统的
+    /// “正在播放”应用，暂停或播完都不让出；官方页面朗读结束后正好留着它，播放键于是发到本应用而不是之前在播的
+    /// 视频。静音的 audio 不算“正在播放”：这里在朗读用的 audio 暂停或播完时把它静音，下次开始播放前恢复。
+    /// 只动自己静音过的 audio，页面自己设的静音不碰；只管 audio，不管 video。朗读播放期间播放键仍归本应用。
+    /// 跑在页面自己的环境里（朗读用的播放器不在文档里，只能在这里接住 play()）。不读正文、地址和音频内容。
+    /// window[Symbol.for('cc.readAloudReleaseMediaKey')]() 还原。
+    static let readAloudReleaseMediaKeyUserScript = """
+    (() => {
+      const KEY = Symbol.for('cc.readAloudReleaseMediaKey');
+      if (window[KEY]) return;
+      const proto = HTMLMediaElement.prototype, play = proto.play;
+      const seen = new WeakSet(), ours = new WeakSet();
+      let on = true;
+      const mute = (e) => {
+        const el = e.target;
+        if (!on || el.muted) return;
+        ours.add(el);
+        el.muted = true;
+      };
+      const unmute = (el) => {
+        if (!ours.has(el)) return;
+        ours.delete(el);
+        el.muted = false;
+      };
+      const wrapped = function () {
+        try {
+          if (on && this instanceof HTMLAudioElement) {
+            if (!seen.has(this)) {
+              seen.add(this);
+              this.addEventListener('pause', mute);
+              this.addEventListener('ended', mute);
+              this.addEventListener('play', (e) => unmute(e.target));
+            }
+            unmute(this);
+          }
+        } catch (e) {}
+        return Reflect.apply(play, this, arguments);
+      };
+      proto.play = wrapped;
+      window[KEY] = () => {
+        on = false;
+        if (proto.play === wrapped) proto.play = play;
+        delete window[KEY];
+      };
+    })();
+    """
+
     /// 聚焦官方输入框。页面有对话框或其他输入控件已获焦点时不抢焦点（例如登录框）。
     /// 官方“新对话”入口：点击后由官方页面在页内切换，不重新加载。
     /// data-testid 和 href 不随界面语言变化，`a[href="/"]` 是结构兜底。只统计命中数，不读文字。

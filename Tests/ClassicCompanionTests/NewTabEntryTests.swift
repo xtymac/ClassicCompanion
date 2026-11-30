@@ -289,8 +289,8 @@ final class NewTabEntryTests: XCTestCase {
         XCTAssertTrue(b.runtime.webView.blockAccessibility)
         rig.settings.webEnhancements = true
         rig.tabs.applyEnhancementScripts()
-        XCTAssertEqual(scripts(b), 5)
-        XCTAssertEqual(scripts(rig.first), 5)
+        XCTAssertEqual(scripts(b), 6)
+        XCTAssertEqual(scripts(rig.first), 6)
         let popup = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
                              backing: .buffered, defer: true)
         popup.isReleasedWhenClosed = false
