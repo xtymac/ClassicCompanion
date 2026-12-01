@@ -73,6 +73,8 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     private var resizingByHand = false
     /// 切到完整窗口或放好它时的左上角。切回小窗时还在这里，说明用户没有移动过它。
     private var fullTopLeftWhenPlaced: NSPoint?
+    /// 双击铺满屏幕前完整窗口的位置和大小，再双击时回到这里（见 zoom()）。从小窗铺满的没有。
+    private var frameBeforeZoom: NSRect?
     /// 窗口里当前显示的网页视图。只经 display(_:webView:)（切换标签页）和 replaceWebView 换。
     private(set) var webView: WKWebView
     /// 网页在窗口里占的位置（顶部一条下面的整块区域；标签栏显示着时在标签栏下面）。显示着的网页视图放在里面铺满；
@@ -1265,6 +1267,50 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         show(mode: mode == .quick ? .full : .quick)
     }
 
+    /// 双击顶部空白处（系统设置是缩放或填充时）：和系统标题栏一样，铺满所在屏幕的可用区域；已经铺满时回到铺满前的大小和位置。
+    /// 小窗铺满后就是完整窗口（和把小窗拉宽一样），再双击回到完整窗口平时的大小；回小窗用按钮或快捷键。
+    /// 铺满的大小不记成完整窗口的大小：下次切到完整窗口还是用户自己调的那个大小。
+    /// 网页跟着窗口重新排版，和拖边一样，不盖旧画面。
+    func zoom() {
+        guard let window, window.isVisible, !window.isMiniaturized, let screen = window.screen,
+              layoutChange?.windowPlaced ?? true else { return }
+        finishLayoutChange(animated: false)
+        finishCatchUp("缩放")
+        finishPendingSwap()
+        let visible = screen.visibleFrame
+        let target: NSRect
+        if Self.fills(window.frame, visible) {
+            let size = fullSizes.size ?? Self.fullSize
+            let fallback = NSRect(x: visible.midX - size.width / 2, y: visible.minY + (visible.height - size.height) * 0.66,
+                                  width: size.width, height: size.height)
+            target = Self.fitted(frameBeforeZoom ?? fallback, in: visible)
+            frameBeforeZoom = nil
+        } else {
+            frameBeforeZoom = mode == .full ? window.frame : nil
+            target = visible
+        }
+        // 没被用户移动过的完整窗口，缩放后也算没移动过：切回小窗时小窗回到原来的位置。
+        let unmoved = mode == .quick || Self.topLeft(window.frame) == fullTopLeftWhenPlaced
+        diagnostics.log("window", "缩放：\(target == visible ? "铺满" : "还原") \(Int(target.width))×\(Int(target.height))")
+        onWillChangeLayout?()
+        if mode == .quick {
+            rememberQuickPosition()
+            diagnostics.recordShow(.modeSwitch, previousApp: nil)
+            onWillShow?(.full)
+            mode = .full
+        }
+        setModeFrame(target, animate: true)
+        // 取窗口实际到的位置：系统会把位置对齐到像素，和算出来的可能差一点。
+        if unmoved { fullTopLeftWhenPlaced = Self.topLeft(window.frame) }
+        onDidChangeLayout?()
+        refreshInputMethodPosition()
+    }
+
+    nonisolated static func fills(_ frame: NSRect, _ visible: NSRect) -> Bool {
+        abs(frame.minX - visible.minX) < 1 && abs(frame.minY - visible.minY) < 1
+            && abs(frame.width - visible.width) < 1 && abs(frame.height - visible.height) < 1
+    }
+
     // MARK: - 切换显示的页面（切换标签页）
 
     /// 切换标签页的入口（ChatTabs.select(_:) 调用，选中项已经先改好）：窗口改为显示页面 p 和它的网页视图 newWebView，
@@ -1863,6 +1909,10 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         let topLeft = Self.topLeft(window.frame)
         var frame = NSRect(x: topLeft.x, y: topLeft.y - h, width: w, height: h)
         if !window.isVisible || window.screen != screen {
+            frame.origin = wakeOrigin(size: frame.size, on: screen)
+        } else if mode == .quick, Self.fills(window.frame, vf) {
+            // 从铺满屏幕的窗口切回小窗：左上角是屏幕的角，不留在那里（用户 2026-11-30：小窗跑到了桌面左上角）。
+            // 完整窗口被移动过也一样：铺满以后“用户放的位置”已经不在了。
             frame.origin = wakeOrigin(size: frame.size, on: screen)
         } else if mode == .quick, topLeft == fullTopLeftWhenPlaced,
                   let remembered = rememberedQuickOrigin(size: frame.size, on: screen) {
