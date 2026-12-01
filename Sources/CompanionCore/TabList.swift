@@ -57,7 +57,8 @@ public struct TabList: Equatable, Sendable {
         public let recorded: Bool
     }
 
-    public static let defaultCapacity = 8
+    /// 用户 11-27 从 4 个加到 8 个，12-01 加到 12 个。⌘1–⌘8 还是第 1–8 个，⌘9 最后一个：第 9 个以后（不是最后一个的）没有数字键。
+    public static let defaultCapacity = 12
     /// 关闭的标签页留多久（秒）：这么久之内 ⇧⌘T 原样放回，之后调用方释放它（用户 11-24 定，一个常量，没有设置）。
     public static let closedTabKeepSeconds: TimeInterval = 60
 
