@@ -190,6 +190,7 @@ final class ChatTabs {
             self?.restoreReadingPositionAfterLayout()
             self?.relayoutHiddenTabsSoon()
         }
+        windowController.onHiddenShadeStale = { [weak self] in self?.relayoutHiddenTabsSoon() }
         // 切模式时的快照和按目标大小排版：窗口这一刻显示着的页面，也就是这一刻选中的标签页。
         // 切换标签页后的补排版也用这个排版（窗口在显示换上来的页面以后调用，那时选中的已经是它）。
         windowController.onSnapshotPage = { [weak self] done in
@@ -1702,6 +1703,8 @@ final class ChatTabs {
     /// 大小变完以后等多久开始、每一个最多等多久（秒）。只有测试改它们。
     var hiddenRelayoutDelay: TimeInterval = 1.5
     var hiddenRelayoutLimit: TimeInterval = 3
+    /// 排好以后深浅还没跟上显示着的页面时最多再等多久（秒）。
+    var hiddenShadeLimit: TimeInterval = 1.5
     /// 让 tab 的网页按 size 排版，排好时调用（WebRuntime.prepareLayout(size:done:)）。测试换成记录。
     var prepareHiddenLayout: @MainActor (ChatTab, NSSize, @escaping @MainActor () -> Void) -> Void = {
         $0.runtime.prepareLayout(size: $1, done: $2)
@@ -1751,6 +1754,12 @@ final class ChatTabs {
                 try? await Task.sleep(for: .milliseconds(Int(limit * 1000)))
                 if once.take() { continuation.resume(returning: false) }
             }
+        }
+        // 深浅和显示着的页面不一样（系统换了深浅色，它藏着没跟上）：留在下面多画一会儿，等它跟上，最多 hiddenShadeLimit 秒。
+        var shadeChecksLeft = Int(hiddenShadeLimit / 0.05)
+        while laidOut, shadeChecksLeft > 0, !windowController.hiddenShadeMatches(view), !Task.isCancelled {
+            shadeChecksLeft -= 1
+            try? await Task.sleep(for: .milliseconds(50))
         }
         let recorded = windowController.endHiddenLayout(view, pass: pass, size: size, laidOut: laidOut,
                                                         keepsRendering: playingBehind === tab)
