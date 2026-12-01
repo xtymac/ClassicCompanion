@@ -43,7 +43,8 @@ final class PopupWindowTeardownTests: XCTestCase {
             }
         }
 
-        var lines: [String] { diagnostics.entries.map { "[\($0.category)] \($0.message)" } }
+        /// 连续重复合并成一行的日志按次数展开，跟以前一行一条时一样比对。
+        var lines: [String] { diagnostics.entries.flatMap { Array(repeating: "[\($0.category)] \($0.message)", count: $0.count) } }
         func lines(since mark: Int) -> [String] { Array(lines.dropFirst(mark)) }
     }
 
