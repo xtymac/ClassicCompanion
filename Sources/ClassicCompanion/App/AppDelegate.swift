@@ -590,7 +590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let action = BarDoubleClick.current
         diagnostics.log("window", "双击顶部：\(action)")
         switch action {
-        case .toggleMode: windowController.toggleMode()
+        case .zoom: windowController.zoom()
         case .minimize: windowController.window?.performMiniaturize(nil)
         case .none: break
         }

@@ -514,6 +514,55 @@ final class WindowExperienceTests: XCTestCase {
         XCTAssertEqual(topLeft(window.frame), before)
     }
 
+    /// 用户（2026-11-30）：完整窗口还不够大时双击顶部，反而缩成了小窗。双击和系统标题栏一样：铺满屏幕，再双击还原。
+    @MainActor func testZoomFillsTheScreenAndRestoresTheFullWindow() throws {
+        let (controller, window, _, page) = try switchFixture()
+        controller.show(mode: .full)
+        page.finishLayout[0]()
+        let before = window.frame
+        let visible = try XCTUnwrap(window.screen).visibleFrame
+        controller.zoom()
+        XCTAssertEqual(window.frame, visible)
+        XCTAssertEqual(controller.mode, .full)
+        XCTAssertNil(controller.fullSizes.size, "铺满的大小不记成完整窗口的大小")
+        controller.zoom()
+        XCTAssertEqual(window.frame, before)
+        XCTAssertEqual(controller.mode, .full)
+    }
+
+    /// 小窗双击也铺满，并成为完整窗口；再双击回到完整窗口平时的大小；用按钮切回小窗时小窗回到原来的位置。
+    @MainActor func testZoomFromTheQuickWindowBecomesTheFullWindow() throws {
+        let (controller, window, _, page) = try switchFixture()
+        let quick = window.frame
+        let visible = try XCTUnwrap(window.screen).visibleFrame
+        controller.zoom()
+        XCTAssertEqual(window.frame, visible)
+        XCTAssertEqual(controller.mode, .full)
+        controller.zoom()
+        XCTAssertEqual(controller.mode, .full)
+        let full = ChatWindowController.fullSize
+        XCTAssertEqual(window.frame.size, NSSize(width: min(full.width, visible.width), height: min(full.height, visible.height)))
+        controller.zoom()
+        controller.toggleMode()
+        page.finishLayout.last?()
+        XCTAssertEqual(controller.mode, .quick)
+        XCTAssertEqual(window.frame, quick)
+    }
+
+    /// 用户（2026-11-30）：铺满以后点按钮切回小窗，小窗跑到了桌面左上角。完整窗口被移动过再铺满时，小窗也回原来的位置。
+    @MainActor func testShrinkingFromAZoomedWindowThatWasMovedGoesBackToTheQuickPlace() throws {
+        let (controller, window, _, page) = try switchFixture()
+        let quick = window.frame
+        controller.show(mode: .full)
+        page.finishLayout[0]()
+        window.setFrameOrigin(NSPoint(x: window.frame.minX + 30, y: window.frame.minY - 30))
+        controller.zoom()
+        controller.toggleMode()
+        page.finishLayout.last?()
+        XCTAssertEqual(controller.mode, .quick)
+        XCTAssertEqual(window.frame, quick)
+    }
+
     /// 快照还没拍好时窗口还没动，这时再按不算数（几十毫秒）。
     @MainActor func testSecondSwitchBeforeTheWindowMovesIsIgnored() throws {
         let (controller, _, _, page) = try switchFixture()

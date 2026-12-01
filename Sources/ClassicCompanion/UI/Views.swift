@@ -204,15 +204,16 @@ private struct BehindWindowBlur: NSViewRepresentable {
 }
 
 /// 双击顶部空白处做什么：跟随“系统设置 → 桌面与程序坞 → 连按窗口标题栏”。
-/// 缩放（默认）在小窗和完整窗口之间切换；最小化就最小化；“不执行任何操作”就不动。
+/// 缩放、填充（默认）和系统标题栏一样：窗口铺满屏幕的可用区域，再双击回到原来的大小（用户 2026-11-30：
+/// 完整窗口还不够大时双击反而缩成小窗；小窗和完整窗口之间用右上角的按钮切换）。最小化就最小化；“不执行任何操作”就不动。
 enum BarDoubleClick: Equatable {
-    case toggleMode, minimize, none
+    case zoom, minimize, none
 
     static func action(systemSetting: String?) -> BarDoubleClick {
         switch systemSetting {
         case "Minimize": .minimize
         case "None": .none
-        default: .toggleMode
+        default: .zoom
         }
     }
 

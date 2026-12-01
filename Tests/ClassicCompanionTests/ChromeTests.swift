@@ -249,9 +249,9 @@ final class ChromeTests: XCTestCase {
     }
 
     func testDoubleClickFollowsTheSystemSetting() {
-        XCTAssertEqual(BarDoubleClick.action(systemSetting: nil), .toggleMode, "默认是缩放：在小窗和完整窗口之间切换")
-        XCTAssertEqual(BarDoubleClick.action(systemSetting: "Maximize"), .toggleMode)
-        XCTAssertEqual(BarDoubleClick.action(systemSetting: "Fill"), .toggleMode)
+        XCTAssertEqual(BarDoubleClick.action(systemSetting: nil), .zoom, "默认是缩放：铺满屏幕，再双击还原")
+        XCTAssertEqual(BarDoubleClick.action(systemSetting: "Maximize"), .zoom)
+        XCTAssertEqual(BarDoubleClick.action(systemSetting: "Fill"), .zoom)
         XCTAssertEqual(BarDoubleClick.action(systemSetting: "Minimize"), .minimize)
         XCTAssertEqual(BarDoubleClick.action(systemSetting: "None"), .none)
     }
