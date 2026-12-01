@@ -135,6 +135,8 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// 窗口大小要变、网页会重新排版：前后各调用一次，用来保持阅读位置。
     var onWillChangeLayout: (() -> Void)?
     var onDidChangeLayout: (() -> Void)?
+    /// 显示着的页面的深浅变了、有藏着的页面还是原来的深浅（staleShadeHiddenViews 记作要重新排）：让它们在后台跟上。
+    var onHiddenShadeStale: (() -> Void)?
     /// 切模式时先让网页在目标大小上排好版，再动窗口。窗口先到位时网页要约 0.4 秒才跟上（20261106.2011 录屏），
     /// 这段时间新露出的区域是 WebKit 自己画的底色，公开接口改不了它的颜色。
     /// 两个都接上才生效，否则窗口直接切换。
@@ -1204,6 +1206,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
             diagnostics.log("appearance", "页面底色：\(appearance.isDark == true ? "深色" : "浅色")")
         }
         applyAppearance()
+        if appearance.isDark != wasDark, markStaleShadeHiddenViews() { onHiddenShadeStale?() }
     }
 
     /// 日志里只写深浅，不写颜色值。
@@ -1444,6 +1447,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         guard let laidOut = hidden.laidOut else { return "离开时还没排好" }
         if laidOut.size != webContainer.bounds.size { return "大小和离开时不同" }
         if laidOut.zoom != view.pageZoom { return "缩放和离开时不同" }
+        if hidden.shadeStale { return "深浅和显示着的页面不同" }
         return nil
     }
 
@@ -1725,6 +1729,25 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
               let hidden = hiddenWebViews[ObjectIdentifier(view)],
               !hidden.rendersBehind, !hidden.heldForReadAloud else { return false }
         return catchUpReason(for: view) != nil
+    }
+
+    /// 藏着的 view 报的页面底色和显示着的页面一样深浅（不知道显示着的深浅时也算一样）。藏起的网页不画，系统换了深浅色
+    /// （或在别的页面里换了主题）它不跟着变，再显示的那一下还是原来的颜色（用户 12-01：系统已经是深色，点标签页时白了一下）。
+    func hiddenShadeMatches(_ view: WKWebView) -> Bool {
+        guard let dark = appearance.isDark else { return true }
+        return PageAppearance.isDark(view.underPageBackgroundColor) == dark
+    }
+
+    /// 显示着的页面深浅变了：藏着的、深浅还不一样的，记作要重新排（shadeStale）——后台那一轮会让它在下面画到跟上
+    /// （ChatTabs.relayoutHiddenTabsSoon()），那之前切换过去照常补排版（先在露着的页面下面排好再换上）。返回有没有这样的。
+    private func markStaleShadeHiddenViews() -> Bool {
+        var found = false
+        for case let view as WKWebView in webContainer.subviews where view !== webView && !hiddenShadeMatches(view) {
+            guard hiddenWebViews[ObjectIdentifier(view)] != nil else { continue }
+            hiddenWebViews[ObjectIdentifier(view)]?.shadeStale = true
+            found = true
+        }
+        return found
     }
 
     /// 开始在后台排 view：改成容器现在的大小，不藏起、留在显示着的网页视图下面渲染，排版记作“不知道”（这时切换过去照常补排版）。
@@ -2282,6 +2305,8 @@ private struct HiddenWebView {
     var heldForReadAloud = false
     /// 正在后台按现在的大小重新排版的那一次（beginHiddenLayout(_:)），没有是 nil。
     var layoutPass: Int?
+    /// 显示着的页面换了深浅、它还没跟上（markStaleShadeHiddenViews()）：要在后台或切换时重新排一次。
+    var shadeStale = false
 }
 
 /// 网页视图排好版时的大小（点）和页面缩放。两样都一样，网页里的排版（CSS 像素的视口）才一样。
