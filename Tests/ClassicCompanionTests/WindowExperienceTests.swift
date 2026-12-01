@@ -563,6 +563,27 @@ final class WindowExperienceTests: XCTestCase {
         XCTAssertEqual(window.frame, quick)
     }
 
+    /// 审查（PR #34）：两次双击之间屏幕可用区域变大（程序坞改成自动隐藏），窗口还停在铺满时的位置。
+    /// 第二次双击仍是还原，回到最初的完整窗口，不再铺满一次把原来的位置和大小盖掉。
+    @MainActor func testZoomRestoresEvenIfTheUsableAreaGrewInBetween() throws {
+        let (controller, window, _, page) = try switchFixture()
+        controller.show(mode: .full)
+        page.finishLayout[0]()
+        let before = window.frame
+        let visible = try XCTUnwrap(window.screen).visibleFrame
+        var withDock = visible
+        withDock.origin.y += 60
+        withDock.size.height -= 60
+        controller.visibleFrameOf = { _ in withDock }
+        controller.zoom()
+        XCTAssertEqual(window.frame, withDock)
+        controller.visibleFrameOf = { $0.visibleFrame }
+        controller.zoom()
+        XCTAssertEqual(window.frame, before, "还原到铺满前的大小和位置")
+        controller.zoom()
+        XCTAssertEqual(window.frame, visible, "之后再双击按现在的可用区域铺满")
+    }
+
     /// 快照还没拍好时窗口还没动，这时再按不算数（几十毫秒）。
     @MainActor func testSecondSwitchBeforeTheWindowMovesIsIgnored() throws {
         let (controller, _, _, page) = try switchFixture()

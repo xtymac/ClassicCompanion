@@ -75,6 +75,11 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     private var fullTopLeftWhenPlaced: NSPoint?
     /// 双击铺满屏幕前完整窗口的位置和大小，再双击时回到这里（见 zoom()）。从小窗铺满的没有。
     private var frameBeforeZoom: NSRect?
+    /// 双击铺满后窗口实际到的位置和大小。再双击时窗口还在这里就还原，即使屏幕可用区域在两次双击之间变了
+    /// （比如程序坞改成自动隐藏）：只看“是否铺满现在的可用区域”的话，会再铺满一次，把 frameBeforeZoom 盖掉。
+    private var zoomedFrame: NSRect?
+    /// 屏幕的可用区域。测试里换掉它来模拟程序坞、菜单栏变化。
+    var visibleFrameOf: (NSScreen) -> NSRect = { $0.visibleFrame }
     /// 窗口里当前显示的网页视图。只经 display(_:webView:)（切换标签页）和 replaceWebView 换。
     private(set) var webView: WKWebView
     /// 网页在窗口里占的位置（顶部一条下面的整块区域；标签栏显示着时在标签栏下面）。显示着的网页视图放在里面铺满；
@@ -1277,14 +1282,15 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         finishLayoutChange(animated: false)
         finishCatchUp("缩放")
         finishPendingSwap()
-        let visible = screen.visibleFrame
+        let visible = visibleFrameOf(screen)
         let target: NSRect
-        if Self.fills(window.frame, visible) {
+        if isZoomed(window, visible: visible) {
             let size = fullSizes.size ?? Self.fullSize
             let fallback = NSRect(x: visible.midX - size.width / 2, y: visible.minY + (visible.height - size.height) * 0.66,
                                   width: size.width, height: size.height)
             target = Self.fitted(frameBeforeZoom ?? fallback, in: visible)
             frameBeforeZoom = nil
+            zoomedFrame = nil
         } else {
             frameBeforeZoom = mode == .full ? window.frame : nil
             target = visible
@@ -1302,8 +1308,14 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         setModeFrame(target, animate: true)
         // 取窗口实际到的位置：系统会把位置对齐到像素，和算出来的可能差一点。
         if unmoved { fullTopLeftWhenPlaced = Self.topLeft(window.frame) }
+        if target == visible { zoomedFrame = window.frame }
         onDidChangeLayout?()
         refreshInputMethodPosition()
+    }
+
+    /// 窗口是双击铺满的状态：铺满现在的可用区域，或者还停在上次铺满到的位置（可用区域后来变了）。
+    private func isZoomed(_ window: NSWindow, visible: NSRect) -> Bool {
+        Self.fills(window.frame, visible) || zoomedFrame.map { Self.fills(window.frame, $0) } ?? false
     }
 
     nonisolated static func fills(_ frame: NSRect, _ visible: NSRect) -> Bool {
@@ -1910,7 +1922,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         var frame = NSRect(x: topLeft.x, y: topLeft.y - h, width: w, height: h)
         if !window.isVisible || window.screen != screen {
             frame.origin = wakeOrigin(size: frame.size, on: screen)
-        } else if mode == .quick, Self.fills(window.frame, vf) {
+        } else if mode == .quick, isZoomed(window, visible: visibleFrameOf(screen)) {
             // 从铺满屏幕的窗口切回小窗：左上角是屏幕的角，不留在那里（用户 2026-11-30：小窗跑到了桌面左上角）。
             // 完整窗口被移动过也一样：铺满以后“用户放的位置”已经不在了。
             frame.origin = wakeOrigin(size: frame.size, on: screen)
