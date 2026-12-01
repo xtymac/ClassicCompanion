@@ -69,13 +69,12 @@ final class NewChatTabTests: XCTestCase {
         }
     }
 
-    /// 到上限（4 个，选中的是 2）：不加标签页，列表和选中项不变；先写一行（带 2 的标签），再照原来问 2 页面里的入口——
-    /// 没点到整页加载新对话页、不聚焦；点到了不加载、聚焦 2。不提示到上限、不找回窗口（窗口没显示也不，和原来的新对话一样）。
-    func testAtTheLimitNewChatStartsInTheCurrentTabWithoutAHint() async throws {
-        for (inPage, visible) in [(false, true), (true, false)] {
-            let label = "点到了=\(inPage) 窗口显示着=\(visible)"
+    /// 到上限（4 个，选中的是 2）：不加标签页，列表和选中项不变，选中的那一页不动——不问它页面里的入口、不加载、不聚焦
+    /// （用户 12-01：不能不声不响把那一页换成新对话）。和 ⌘T 一样写一行、显示到上限的提示（窗口没显示先找回）。
+    func testAtTheLimitNewChatLeavesTheCurrentTabAloneAndShowsTheHint() async throws {
+        for visible in [true, false] {
+            let label = "窗口显示着=\(visible)"
             let rig = try make()
-            rig.newChatInPage = inPage
             rig.tabs.windowIsVisible = { visible }
             let b = rig.add()
             _ = rig.add()
@@ -85,22 +84,16 @@ final class NewChatTabTests: XCTestCase {
             let list = rig.tabs.list
             let mark = rig.mark()
             rig.tabs.newChat()
+            try await pause(0.3)
             XCTAssertEqual(rig.tabs.list, list, "不加标签页、选中的不变：\(label)")
             XCTAssertTrue(rig.tabs.selected === b, label)
-
-            try await waitUntil { rig.lines(since: mark).contains("页面里新对话 2 返回") }
-            try await pause(0.2)
-            XCTAssertEqual(rig.newChatAsked, ["2"], label)
-            XCTAssertEqual(rig.loads["2"], inPage ? nil : [WebRuntime.homeURL], label)
-            XCTAssertEqual(rig.focused, inPage ? ["2"] : [], label)
-            XCTAssertEqual(rig.shownHints, [], "不提示到上限：\(label)")
-            let after = inPage ? ["聚焦 2"] : ["[nav] 加载 https://chatgpt.com/ 【标签2】", "加载 2 https://chatgpt.com/"]
-            XCTAssertEqual(rig.lines(since: mark), [
-                "[tabs] 新建对话：已到上限（4 个），在当前标签页新建 【标签2】",
-                "页面里新对话 2",
-                "页面里新对话 2 返回",
-            ] + after, label)
-            XCTAssertEqual(rig.tabs.list, list, label)
+            XCTAssertEqual(rig.newChatAsked, [], label)
+            XCTAssertNil(rig.loads["2"], label)
+            XCTAssertEqual(rig.shownHints, [.limit(capacity: 4)], label)
+            let lines = rig.lines(since: mark)
+            XCTAssertEqual(Array(lines.prefix(2)), ["[tabs] 新建对话：已到上限（4 个），不在当前标签页新建",
+                                                    "[tabs] 不新增标签页：已到上限（4 个）"], label)
+            XCTAssertFalse(lines.contains { $0.hasPrefix("页面里新对话") || $0.hasPrefix("[nav] 加载") }, label)
         }
     }
 }

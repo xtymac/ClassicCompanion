@@ -1522,16 +1522,25 @@ final class ChatTabs {
     /// 新对话（⌘N、文件菜单、顶部的按钮、菜单栏图标的菜单，都经 AppDelegate.newChat）：开在新标签页（用户 11-22 定）。
     /// 写一行“[tabs] 新建对话：开在新标签页”（不带标签），然后走 ⌘T 的同一条路（newTab()：窗口没显示先找回，放在最右，
     /// 遮挡、加载新对话页、切换过去，聚焦照 select，第一次有多个标签页的提示）。原来选中的那一页不动。
-    /// 开不了新标签页时照原来在按下这一刻选中的标签页里新建（newChat(in:)），先写一行（带它的标签）说为什么：
-    /// - 启动画面还在（isLaunchScreenUp，新增不了，见 newTab()）；
-    /// - 已到上限（list.isFull）：不显示到上限的提示（和 ⌘T 不同），不找回窗口。
+    /// 启动画面还在（isLaunchScreenUp，新增不了，见 newTab()）时照原来在按下这一刻选中的标签页里新建（newChat(in:)），
+    /// 先写一行（带它的标签）：那时只有启动时的那一页，还没有内容可丢。
+    /// 已到上限（list.isFull）：不新建，原来选中的那一页不动；和 ⌘T 一样写一行、显示到上限的提示（newTab()）。用户 12-01。
     /// 选中的那一页已经是空的新对话页也一样，不另外看。
+    /// 只有测试改它：到上限时照 12-01 以前那样在选中的标签页里新建，用来走到 newChat(in:) 那条路
+    /// （正式运行只有启动画面还在时才走到）。
+    var newChatAtLimitStartsInSelectedTab = false
+
     func newChat() {
         let tab = selected
         if isLaunchScreenUp {
             log(tab, "tabs", "新建对话：启动画面还在，在当前标签页新建")
-        } else if list.isFull {
+        } else if list.isFull, newChatAtLimitStartsInSelectedTab {
             log(tab, "tabs", "新建对话：已到上限（\(list.capacity) 个），在当前标签页新建")
+        } else if list.isFull {
+            // 用户 12-01：到上限时不能不声不响把选中的那一页换成新对话。和 ⌘T 一样：不新建，显示到上限的提示。
+            logGroup("tabs", "新建对话：已到上限（\(list.capacity) 个），不在当前标签页新建")
+            newTab()
+            return
         } else {
             logGroup("tabs", "新建对话：开在新标签页")
             newTab()

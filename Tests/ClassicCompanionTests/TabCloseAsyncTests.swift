@@ -126,6 +126,7 @@ final class TabCloseAsyncTests: XCTestCase {
             let refs = selectedTwo(rig)
             try await waitUntil { rig.focused == ["2"] }
             let started = Date()
+            rig.tabs.newChatAtLimitStartsInSelectedTab = true
             rig.tabs.newChat()
             try await waitUntil { rig.newChatAsked == ["2"] }
             let mark = rig.mark()
@@ -277,6 +278,7 @@ final class TabCloseAsyncTests: XCTestCase {
         if let tab = refs.tab { await rig.loadPage(tab, html) }
         XCTAssertEqual(refs.web?.url, chat)
         let started = Date()
+        rig.tabs.newChatAtLimitStartsInSelectedTab = true
         rig.tabs.newChat()
         try await waitUntil { rig.newChatAsked == ["2"] }
         try await pause(0.1)

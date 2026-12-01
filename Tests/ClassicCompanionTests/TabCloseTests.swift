@@ -248,6 +248,7 @@ final class TabCloseTests: XCTestCase {
                 web = c.runtime.webView
                 rig.tabs.selectForTesting(c)
             }
+            rig.tabs.newChatAtLimitStartsInSelectedTab = true
             rig.tabs.newChat()
             try await waitUntil { !rig.newChatAsked.isEmpty }
             XCTAssertEqual(rig.newChatAsked, ["C"])

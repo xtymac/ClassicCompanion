@@ -438,6 +438,7 @@ final class TabEventOwnershipTests: XCTestCase {
     /// A 一次都没有，谁都不聚焦。
     func testNewChatIsBoundToTheTabSelectedWhenPressed() async throws {
         let rig = makeRig(capacity: 2)
+        rig.tabs.newChatAtLimitStartsInSelectedTab = true
         rig.tabs.newChat()
         rig.tabs.selectForTesting(rig.a)
         try await waitUntil { !rig.loadedB.isEmpty }
@@ -452,6 +453,7 @@ final class TabEventOwnershipTests: XCTestCase {
     func testNewChatsFollowUpLoadGoesToItsOwnTabAfterTheSelectionMoved() async throws {
         let rig = makeRig(capacity: 2)
         rig.newChatDelay = 0.15
+        rig.tabs.newChatAtLimitStartsInSelectedTab = true
         rig.tabs.newChat()
         try await waitUntil { !rig.newChatAsked.isEmpty }
         rig.tabs.selectForTesting(rig.a)
@@ -470,6 +472,7 @@ final class TabEventOwnershipTests: XCTestCase {
         let rig = makeRig(capacity: 2)
         rig.newChatInPage = true
         rig.newChatDelay = 0.15
+        rig.tabs.newChatAtLimitStartsInSelectedTab = true
         rig.tabs.newChat()
         try await waitUntil { !rig.newChatAsked.isEmpty }
         rig.tabs.selectForTesting(rig.a)
@@ -481,6 +484,7 @@ final class TabEventOwnershipTests: XCTestCase {
         let control = makeRig(capacity: 2)
         control.newChatInPage = true
         control.newChatDelay = 0.15
+        control.tabs.newChatAtLimitStartsInSelectedTab = true
         control.tabs.newChat()
         try await waitUntil { !control.focused.isEmpty }
         XCTAssertEqual(control.focused.map(control.name), ["B"])
@@ -490,6 +494,7 @@ final class TabEventOwnershipTests: XCTestCase {
     func testNewChatForATabRemovedMeanwhileDoesNothing() async throws {
         let rig = makeRig(capacity: 2)
         rig.newChatDelay = 0.15
+        rig.tabs.newChatAtLimitStartsInSelectedTab = true
         rig.tabs.newChat()
         try await waitUntil { !rig.newChatAsked.isEmpty }
         rig.tabs.selectForTesting(rig.a)
@@ -1103,6 +1108,7 @@ final class TabEventOwnershipTests: XCTestCase {
             rig.tabs.windowIsKey = { true }
             rig.newChatInPage = inPage
             rig.newChatWaits = true
+            rig.tabs.newChatAtLimitStartsInSelectedTab = true
             rig.tabs.newChat()
             try await waitUntil { !rig.newChatAsked.isEmpty }
             rig.tabs.select(rig.a)
