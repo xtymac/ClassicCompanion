@@ -544,15 +544,19 @@ struct DiagnosticsView: View {
             }
 
             ScrollViewReader { proxy in
-                List(diagnostics.entries) { e in
-                    Text(e.line(time: e.date.formatted(timeStyle)))
-                        .font(.system(.caption2, design: .monospaced))
-                        .textSelection(.enabled)
-                        .id(e.id)
+                List {
+                    ForEach(diagnostics.entries) { e in
+                        Text(e.line(time: e.date.formatted(timeStyle)))
+                            .font(.system(.caption2, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                    // 末端标记：跟随时滚到这里。
+                    Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).id(Self.logEnd)
                 }
                 .onScrollGeometryChange(for: LogFollow.Position.self, of: LogFollow.Position.init) { _, position in
                     // 这个回调在排版当中。第一次排好时在这里直接滚会被列表丢掉，所以放到下一轮主循环。
-                    if follow.moved(to: position) { DispatchQueue.main.async { scrollToEnd(proxy) } }
+                    // 轮到它时再看一次：这中间用户往上翻了，就不再拉回末端。
+                    if follow.moved(to: position) { DispatchQueue.main.async { if follow.following { scrollToEnd(proxy) } } }
                 }
                 .onChange(of: LogFollow.Tail(diagnostics.entries)) {
                     if follow.following { scrollToEnd(proxy) }
@@ -597,10 +601,13 @@ struct DiagnosticsView: View {
                             : L10n.format("diag.tab.open", in: language, owner.number, text)
     }
 
-    /// 滚到内容末端。让最后一行对齐可见区域顶边：列表滚不了那么远，就停在末端，连底下的留白一起露出来。
-    /// 用 `.bottom` 会停在最后一行的下沿，比末端差约 10 点，跟随规则会把它当成没到底。
+    private static let logEnd = "log-end"
+
+    /// 滚到内容末端：让最后一行之后的末端标记对齐可见区域顶边，列表滚不了那么远，就停在末端，连底下的留白一起露出来。
+    /// 不对齐最后一行本身：对齐它的顶边时，那一行比列表还高就停在它的开头，末尾还在下面；
+    /// 对齐它的下沿又比末端差约 10 点，跟随规则会当成没到底。
     private func scrollToEnd(_ proxy: ScrollViewProxy) {
-        if let last = diagnostics.entries.last { proxy.scrollTo(last.id, anchor: .top) }
+        proxy.scrollTo(Self.logEnd, anchor: .top)
     }
 
     /// 日志列表和复制的日志用同一种时间写法，跟界面语言。
