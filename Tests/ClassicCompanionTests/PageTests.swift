@@ -416,7 +416,8 @@ final class PageTests: XCTestCase {
         _ = try await js(web, ids + ".forEach(id => { const f = document.querySelector('#' + id + ' [contenteditable]');"
             + " f.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); f.focus(); }); 0")
         let taller = try await js(web, heights) as? [Int]
-        XCTAssertEqual(taller, [260, 100, 260])
+        XCTAssertEqual(taller?.prefix(2), [260, 100])
+        XCTAssertGreaterThan(taller?.last ?? 0, 300, "底部输入框放到窗口高度的 70%")
         _ = try await js(web, "window.__ccRemoveEscape(); 0")
         let removed = try await js(web, heights) as? [Int]
         XCTAssertEqual(removed, [100, 100, 100])
