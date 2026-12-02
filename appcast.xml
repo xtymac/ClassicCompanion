@@ -6,6 +6,81 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Classic Companion</title>
         <item>
+            <title>0.1.0-beta.7</title>
+            <pubDate>Thu, 03 Dec 2026 01:44:25 +0900</pubDate>
+            <sparkle:channel>beta</sparkle:channel>
+            <sparkle:version>20261203.0142</sparkle:version>
+            <sparkle:shortVersionString>0.1.0-beta.7</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<section lang="en">
+<h3>What’s new</h3>
+<ul>
+<li><b>Double-click the top bar to fill the screen</b>, like a system title bar; double-click again to return to the previous size. Switching between the Quick and Full window stays on the button at the top right and ⌃⌘F.</li>
+<li><b>Up to 12 tabs</b> in one window (it was 8). When 12 are open, New Chat leaves the current tab as it is and shows a hint, instead of replacing the page you were on.</li>
+<li><b>A taller input box</b>: when you type or paste long text, the input box grows to up to about 70% of the window height. This needs web enhancements to be on (Settings → Advanced).</li>
+<li><b>The play key works with Read Aloud</b>: the play key on the keyboard pauses Read Aloud, and pressing it again continues. When Read Aloud stops or ends, the play key goes back to other apps, such as a video you were watching.</li>
+</ul>
+<h3>Improvements</h3>
+<ul>
+<li>Typing in a new tab no longer stops working a few seconds after the tab opens.</li>
+<li>After you resize the window, switch between the Quick and Full window, or macOS switches between light and dark, the other tabs are updated in the background, so switching to them no longer shows the old size or colors for a moment.</li>
+<li>The Diagnostics window merges repeated lines and has a Copy Log button, and its list stays where you scrolled instead of jumping to the newest line.</li>
+</ul>
+<p>Known issues: see the Beta Notes.</p>
+</section>
+<section lang="ja">
+<h3>新機能</h3>
+<ul>
+<li><b>上部のバーをダブルクリックすると画面いっぱいに</b>：システムのタイトルバーと同じように、もう一度ダブルクリックすると元の大きさに戻ります。クイック / フルウインドウの切り替えは、右上のボタンと ⌃⌘F で行います。</li>
+<li><b>タブは最大 12 個</b>：1 つのウインドウで開けるタブが 8 つから 12 個になりました。12 個開いているときに新規チャットを選ぶと、表示中のページを置き換えずに、そのままにしてお知らせを表示します。</li>
+<li><b>入力欄がより高く</b>：長い文章を入力したり貼り付けたりすると、入力欄がウインドウの高さの約 70% まで広がります。Web 補助機能がオンのとき（設定 → 詳細）に動作します。</li>
+<li><b>再生キーで読み上げを操作</b>：キーボードの再生キーで読み上げを一時停止でき、もう一度押すと続きから読みます。読み上げが止まるか終わると、再生キーは見ていた動画などほかのアプリに戻ります。</li>
+</ul>
+<h3>改善</h3>
+<ul>
+<li>新しいタブで入力していると、タブを開いて数秒後に入力できなくなる問題を修正しました。</li>
+<li>ウインドウの大きさを変えたり、クイック / フルウインドウを切り替えたり、macOS がライト / ダークを切り替えたりしたあと、ほかのタブもバックグラウンドで更新されるようになりました。切り替えたときに、古い大きさや色が一瞬表示されることがなくなりました。</li>
+<li>診断ウインドウで、同じ行の繰り返しをまとめて表示し、「ログをコピー」ボタンを追加しました。上へスクロールして読んでいる間は、最新の行へ引き戻されなくなりました。</li>
+</ul>
+<p>既知の問題：「ベータ版の説明」を参照してください。</p>
+</section>
+<section lang="zh-Hans">
+<h3>新功能</h3>
+<ul>
+<li><b>双击顶部铺满屏幕</b>：和系统标题栏一样，再双击回到原来的大小。切换小窗 / 完整窗口用右上角的按钮或 ⌃⌘F。</li>
+<li><b>最多 12 个标签页</b>（原来是 8 个）。已经开了 12 个时，新建对话不再替换当前页面，而是保持原样并显示提示。</li>
+<li><b>输入框更高</b>：输入或粘贴长文字时，输入框最高可以长到窗口高度的大约 70%。需要开着网页增强（设置 → 高级）。</li>
+<li><b>播放键可以控制朗读</b>：键盘上的播放键可以暂停朗读，再按一次接着读。朗读停止或读完后，播放键交还给其他应用，比如你之前在看的视频。</li>
+</ul>
+<h3>改进</h3>
+<ul>
+<li>修复了在新标签页里打字，几秒后输入框失焦、打不进字的问题。</li>
+<li>改变窗口大小、切换小窗 / 完整窗口，或 macOS 切换浅色 / 深色以后，其他标签页会在后台跟着更新，切过去时不再闪一下旧的大小或颜色。</li>
+<li>诊断窗口把连续重复的行合并显示，新增“复制日志”按钮；往上翻看时不再被拉回最新的一行。</li>
+</ul>
+<p>已知问题见试用版说明。</p>
+</section>
+<section lang="zh-Hant">
+<h3>新功能</h3>
+<ul>
+<li><b>按兩下頂部鋪滿螢幕</b>：和系統標題列一樣，再按兩下回到原本的大小。切換小視窗／完整視窗用右上角的按鈕或 ⌃⌘F。</li>
+<li><b>最多 12 個分頁</b>（原本是 8 個）。已經開了 12 個時，新增對話不再取代目前的頁面，而是保持原樣並顯示提示。</li>
+<li><b>輸入框更高</b>：輸入或貼上長文字時，輸入框最高可以長到視窗高度的大約 70%。需要開啟網頁增強功能（設定 → 進階）。</li>
+<li><b>播放鍵可以控制朗讀</b>：鍵盤上的播放鍵可以暫停朗讀，再按一次接著讀。朗讀停止或讀完後，播放鍵交還給其他 App，例如你之前在看的影片。</li>
+</ul>
+<h3>改進</h3>
+<ul>
+<li>修正了在新分頁中打字，幾秒後輸入框失焦、打不進字的問題。</li>
+<li>改變視窗大小、切換小視窗／完整視窗，或 macOS 切換淺色／深色以後，其他分頁會在背景跟著更新，切過去時不再閃一下舊的大小或顏色。</li>
+<li>診斷視窗把連續重複的行合併顯示，新增「拷貝日誌」按鈕；往上翻看時不再被拉回最新的一行。</li>
+</ul>
+<p>已知問題請見試用版說明。</p>
+</section>
+]]></description>
+            <enclosure url="https://github.com/xtymac/ClassicCompanion/releases/download/v0.1.0-beta.7/ClassicCompanion-0.1.0-beta.7-20261203.0142-arm64.zip" length="1869148" type="application/octet-stream" sparkle:edSignature="ZqMjze0XQY54omtvQjVYICmypezzOZMcKotqd6nxLVbI1vk7xCGBAHxoGc/6IQo1+5nRweIKN8dov9WB34NhBw=="/>
+        </item>
+        <item>
             <title>0.1.0-beta.6</title>
             <pubDate>Sun, 29 Nov 2026 21:46:45 +0900</pubDate>
             <sparkle:channel>beta</sparkle:channel>
@@ -311,6 +386,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: IzsljQ2ggY6nAOcPLQQLOHIbsw+Xpn5b/82GuM44x4ZI8+Wn/S6Iv62v8jREw3ZvEf0pSZO7tiFWuglfE4LzAg==
-length: 31245
+edSignature: 5+fOnoEBPX++2KOjIYYhBFcNnXetBEJ7tQhNDxqJuXwf+QjmsIua8nMbgGnjmsyZWePVfcXLvZdblBC+Z8W4Dg==
+length: 38201
 -->
