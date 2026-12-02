@@ -735,9 +735,21 @@ enum AdapterScripts {
         // 用户 2026-11-27：变高以后编辑框上半截跑到页头下面，要自己找。变高后（和网页自己滚动之后）把上边露出来。
         growTimers.push([cancelAnimationFrame, requestAnimationFrame(() => reveal(box))], [clearTimeout, setTimeout(() => reveal(box), 300)]);
       };
+      // 用户 2026-12-02：底部输入框打长文字时太小。ChatGPT 让它最多长到约 8 行（实测 208 点），再多就在里面滚动；
+      // 光标进了底部输入框时把这个上限放到窗口高度的一半（内容不够时不变高）。只改这一层的 max-height，不碰内容；卸载时还原。
+      const growComposer = f => {
+        if (!(f instanceof Element) || kind(f) !== 'composer') return;
+        const box = f.closest('[role="presentation"]');
+        if (!box || grown.has(box) || box.closest('[data-turn-key]')) return;
+        grown.set(box, [box.style.getPropertyValue('max-height'), box.style.getPropertyPriority('max-height')]);
+        box.style.setProperty('max-height', '50dvh', 'important');
+      };
+      // 网页换掉那一层（单行变多行）时光标还在里面、不会再报 focusin：打字时再看一次。
+      const composerInput = e => growComposer(e.target);
       const editFocus = e => {
         near.focus = e.type === 'focusin' && isEditField(e.target);
         if (near.focus) grow(e.target);
+        else if (e.type === 'focusin') growComposer(e.target);
         watchWheel();
       };
       const editHover = e => {
@@ -788,6 +800,7 @@ enum AdapterScripts {
         [window, 'keydown', capture, true], [window, 'keydown', bubble, false],
         [window, 'focusin', editFocus, true], [window, 'focusout', editFocus, true],
         [window, 'mouseover', editHover, true], [window, 'click', focusNewEdit, true],
+        [window, 'input', composerInput, true],
         [window, 'compositionstart', composition, true], [window, 'compositionend', composition, true],
         [window, 'resize', resized, false], [window, 'focusin', focusMove, true], [window, 'focusout', focusMove, true],
         [document, 'visibilitychange', visibility, false], [document, 'selectionchange', selectionMoved, false],
