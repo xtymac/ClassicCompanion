@@ -397,7 +397,7 @@ final class PageTests: XCTestCase {
 
     /// 用户 2026-11-27：编辑以前发的消息时编辑框太小。ChatGPT 把它的滚动层限制在窗口高度的 25%，这里放到一半。
     /// 结构按 2026-11-24 实测：滚动层是 contenteditable 外面那层 role=presentation，底部输入框的 form 带 data-chatgpt-composer。
-    func testTheMessageEditBoxIsTallerAndTheComposerIsNot() async throws {
+    func testTheMessageEditBoxAndTheComposerAreTallerAndDialogsAreNot() async throws {
         let box = { (id: String) in
             "<div id=\"\(id)\" role=\"presentation\" style=\"max-height:100px;overflow-y:auto\">"
                 + "<div contenteditable=\"true\" role=\"textbox\" style=\"height:900px\">x</div></div>"
@@ -410,13 +410,13 @@ final class PageTests: XCTestCase {
         let ids = "['edit', 'dialog', 'composer']"
         let heights = ids + ".map(id => document.getElementById(id).clientHeight)"
         _ = try await js(web, AdapterScripts.escapeUserScript + "\n0")
-        // 没碰编辑框之前不改；光标或指针到过之后只有消息编辑框变高。
+        // 没碰之前不改；光标或指针到过之后消息编辑框变高，光标进过的底部输入框也变高（用户 2026-12-02），弹窗里的不动。
         let before = try await js(web, heights) as? [Int]
         XCTAssertEqual(before, [100, 100, 100])
         _ = try await js(web, ids + ".forEach(id => { const f = document.querySelector('#' + id + ' [contenteditable]');"
             + " f.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })); f.focus(); }); 0")
         let taller = try await js(web, heights) as? [Int]
-        XCTAssertEqual(taller, [260, 100, 100])
+        XCTAssertEqual(taller, [260, 100, 260])
         _ = try await js(web, "window.__ccRemoveEscape(); 0")
         let removed = try await js(web, heights) as? [Int]
         XCTAssertEqual(removed, [100, 100, 100])
