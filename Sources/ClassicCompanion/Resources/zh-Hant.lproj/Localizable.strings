@@ -159,6 +159,8 @@
 "diag.collect.help" = "重新整理頁面能力與官方朗讀結構，並寫入報告檔案";
 "diag.copyReport" = "拷貝報告";
 "diag.copyReport.help" = "報告保留原本的簡體中文欄位名稱，方便和以前的紀錄對照、供腳本讀取。";
+"diag.copyLog" = "拷貝日誌";
+"diag.copyLog.help" = "將下方的日誌列表拷貝為純文字（最多最近 300 行）。連續重複的同一行只顯示一次，標示為 ×N。";
 "diag.resetGateC" = "重設 Gate C 計數";
 "diag.row.build" = "建置";
 "diag.row.hotkey" = "快速鍵";

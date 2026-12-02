@@ -159,6 +159,8 @@
 "diag.collect.help" = "刷新页面能力与官方朗读结构，并写入报告文件";
 "diag.copyReport" = "复制报告";
 "diag.copyReport.help" = "报告保持原来的中文字段名，便于和以前的记录对照、给脚本读取。";
+"diag.copyLog" = "复制日志";
+"diag.copyLog.help" = "把下面的日志列表复制为纯文本（最多最近 300 行）。连续重复的同一行只显示一次，标为 ×N。";
 "diag.resetGateC" = "重置 Gate C 计数";
 "diag.row.build" = "构建";
 "diag.row.hotkey" = "快捷键";

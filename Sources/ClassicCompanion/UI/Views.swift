@@ -380,12 +380,95 @@ struct LoadProblemView: View {
     }
 }
 
+/// 诊断窗口的日志列表要不要跟到最底下：用户本来就在底部才跟着新行走；往上翻看旧行时不拉回去，翻回底部再接着跟。
+/// 窗口第一次出现时从底部开始。只有可见区域移动了（用户滚动、程序滚到底、系统把位置夹在边上）才重新判断在不在底部；
+/// 内容变长、窗口变矮这类尺寸变化不算用户离开——新行刚把列表撑长、滚到底还没落地的那一刻，看上去也不在底部。
+/// 跟随时尺寸一变，只要没贴到内容末端就再滚一次，不按“差一行以内”放过：列表的可见区域是从顶上量的，
+/// 窗口变矮时底边往上收，拖动窗口一次只收几点，每一步都在一行以内，放过的话最后一行会被遮住大半。
+/// 可见区域单独移动（用户滚动、滚动落地）从不要求再滚，所以滚动落地本身不会引出下一次滚动；
+/// 每次滚动都对应一次尺寸变化（或第一次排好、最后一行变了），不会自己循环。
+/// 用引用类型：滚动时每帧都调用 `moved(to:)`，改它不该让整个窗口重算。
+final class LogFollow {
+    /// 列表滚动的竖直几何量，单位点。offset 是可见区域顶边在内容里的位置。
+    struct Position: Equatable {
+        var offset: CGFloat
+        var contentHeight: CGFloat
+        var containerHeight: CGFloat
+        var bottomInset: CGFloat = 0
+    }
+
+    /// 最后一行的身份和次数。新行（缓冲满 300 行以后也一样）和合并的重复行都会让它变；
+    /// 只看条数的话，满 300 行以后就不变了，合并重复也从来不变。
+    struct Tail: Equatable {
+        let id: UUID?
+        let count: Int
+
+        init(_ entries: [Diagnostics.Entry]) {
+            id = entries.last?.id
+            count = entries.last?.count ?? 0
+        }
+    }
+
+    /// 用户滚动时，离末端不超过这么多点就算在底部（停止或接着跟随）。约一行。
+    static let tolerance: CGFloat = 24
+
+    /// 跟随时滚到的位置是内容末端（列表底下约 10 点的留白也露出来，和用户自己滚到底一样）；
+    /// 差不到 1 点（像素取整）算已经贴到末端。
+    static let endSlack: CGFloat = 1
+
+    /// 最后一行变了时要不要滚到底。一开始是 true，所以第一次出现时从底部开始。
+    private(set) var following = true
+    private var last: Position?
+
+    /// 可见区域底边到内容末端还差多少点；滚过了头是负数。
+    static func distanceToEnd(_ p: Position) -> CGFloat {
+        p.contentHeight + p.bottomInset - (p.offset + p.containerHeight)
+    }
+
+    static func isAtBottom(_ p: Position) -> Bool { distanceToEnd(p) <= tolerance }
+
+    static func isAtEnd(_ p: Position) -> Bool { distanceToEnd(p) <= endSlack }
+
+    /// 列表的几何量变了。返回 true 表示要滚到内容末端。
+    func moved(to p: Position) -> Bool {
+        // 还没排版（高度是 0）时不判断。
+        guard p.contentHeight > 0, p.containerHeight > 0 else { return false }
+        defer { last = p }
+        // 第一次排好：还在跟随就滚到末端。
+        guard let last else { return following && !Self.isAtEnd(p) }
+        let resized = p.contentHeight != last.contentHeight || p.containerHeight != last.containerHeight
+            || p.bottomInset != last.bottomInset
+        if p.offset != last.offset {
+            if Self.isAtBottom(p) {
+                following = true
+            } else if p.offset < last.offset {
+                following = false
+                return false
+            }
+            // 只有可见区域移动（用户滚动、滚动落地）：不再滚，不跟用户抢。
+            // 往下移了但还没到底（比如滚动落地时最后一行很高）也保持原样。
+            if !resized { return false }
+            // 同一步里尺寸也变了（滚动落地的同时窗口又变矮）：下面照尺寸变化处理。
+        }
+        // 尺寸变了：还在跟随就滚回末端。
+        return following && !Self.isAtEnd(p)
+    }
+}
+
+extension LogFollow.Position {
+    init(_ geometry: ScrollGeometry) {
+        self.init(offset: geometry.contentOffset.y, contentHeight: geometry.contentSize.height,
+                  containerHeight: geometry.containerSize.height, bottomInset: geometry.contentInsets.bottom)
+    }
+}
+
 struct DiagnosticsView: View {
     @ObservedObject var diagnostics: Diagnostics
     let build: String
     let onCollect: () -> Void
     let onExperiment: (ExperimentKind) -> Void
     @State private var rate = 1.5
+    @State private var follow = LogFollow()
     @ObservedObject private var languages = LanguageController.shared
 
     /// 窗口里的标签和按钮按界面语言；数值、页面类型、选择器这些机器字段原样显示。复制的报告保持原来的中文字段名。
@@ -401,6 +484,12 @@ struct DiagnosticsView: View {
                     NSPasteboard.general.setString(diagnostics.report(build: build), forType: .string)
                 }
                 .help(L10n.string("diag.copyReport.help"))
+                Button(L10n.string("diag.copyLog")) {
+                    let style = timeStyle
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(Diagnostics.logText(diagnostics.entries) { $0.formatted(style) }, forType: .string)
+                }
+                .help(L10n.string("diag.copyLog.help"))
                 Button(L10n.string("diag.resetGateC")) { diagnostics.resetCycleCounters() }
             }
             let c = diagnostics.capabilities
@@ -455,14 +544,22 @@ struct DiagnosticsView: View {
             }
 
             ScrollViewReader { proxy in
-                List(diagnostics.entries) { e in
-                    Text("\(e.date.formatted(Date.FormatStyle(date: .omitted, time: .standard).locale(languages.locale))) [\(e.category)] \(e.message)")
-                        .font(.system(.caption2, design: .monospaced))
-                        .textSelection(.enabled)
-                        .id(e.id)
+                List {
+                    ForEach(diagnostics.entries) { e in
+                        Text(e.line(time: e.date.formatted(timeStyle)))
+                            .font(.system(.caption2, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                    // 末端标记：跟随时滚到这里。
+                    Color.clear.frame(height: 1).listRowInsets(EdgeInsets()).id(Self.logEnd)
                 }
-                .onChange(of: diagnostics.entries.count) {
-                    if let last = diagnostics.entries.last { proxy.scrollTo(last.id) }
+                .onScrollGeometryChange(for: LogFollow.Position.self, of: LogFollow.Position.init) { _, position in
+                    // 这个回调在排版当中。第一次排好时在这里直接滚会被列表丢掉，所以放到下一轮主循环。
+                    // 轮到它时再看一次：这中间用户往上翻了，就不再拉回末端。
+                    if follow.moved(to: position) { DispatchQueue.main.async { if follow.following { scrollToEnd(proxy) } } }
+                }
+                .onChange(of: LogFollow.Tail(diagnostics.entries)) {
+                    if follow.following { scrollToEnd(proxy) }
                 }
             }
         }
@@ -502,6 +599,20 @@ struct DiagnosticsView: View {
         guard let owner else { return text }
         return owner.closed ? L10n.format("diag.tab.closed", in: language, owner.number, text)
                             : L10n.format("diag.tab.open", in: language, owner.number, text)
+    }
+
+    private static let logEnd = "log-end"
+
+    /// 滚到内容末端：让最后一行之后的末端标记对齐可见区域顶边，列表滚不了那么远，就停在末端，连底下的留白一起露出来。
+    /// 不对齐最后一行本身：对齐它的顶边时，那一行比列表还高就停在它的开头，末尾还在下面；
+    /// 对齐它的下沿又比末端差约 10 点，跟随规则会当成没到底。
+    private func scrollToEnd(_ proxy: ScrollViewProxy) {
+        proxy.scrollTo(Self.logEnd, anchor: .top)
+    }
+
+    /// 日志列表和复制的日志用同一种时间写法，跟界面语言。
+    private var timeStyle: Date.FormatStyle {
+        Date.FormatStyle(date: .omitted, time: .standard).locale(languages.locale)
     }
 
     /// 还没采集、没测量时，报告里写的是固定的中文；窗口里按界面语言显示。

@@ -7,10 +7,40 @@ import CompanionCore
 @MainActor
 final class Diagnostics: ObservableObject {
     struct Entry: Identifiable {
+        /// 合并重复时不变，列表靠它认出同一行。
         let id = UUID()
-        let date: Date
+        /// 最近一次出现的时间。
+        var date: Date
         let category: String
         let message: String
+        /// 连续出现的次数，1 是只出现一次。
+        var count = 1
+
+        /// 列表、复制的日志和报告共用的一行：「时间 [类别] 内容」，连续重复的在末尾加「 ×次数」。
+        /// 只出现一次的行和以前一字不差，读报告的脚本照旧能用。
+        func line(time: String) -> String {
+            let text = "\(time) [\(category)] \(message)"
+            return count > 1 ? "\(text) ×\(count)" : text
+        }
+    }
+
+    nonisolated static let entryLimit = 300
+
+    /// 新的一行和最后一行类别、内容都相同时不追加：最后一行次数加一、时间改成这一次。只合并连续的，A、B、A 仍是三行。
+    /// 屏幕变化之类的通知一秒能记十几行同样的内容，不合并会把有用的行挤出缓冲。
+    nonisolated static func append(_ category: String, _ message: String, at date: Date, to entries: inout [Entry]) {
+        if let last = entries.indices.last, entries[last].category == category, entries[last].message == message {
+            entries[last].count += 1
+            entries[last].date = date
+            return
+        }
+        entries.append(Entry(date: date, category: category, message: message))
+        if entries.count > entryLimit { entries.removeFirst(entries.count - entryLimit) }
+    }
+
+    /// 「复制日志」的纯文本：留着的每一行（最多 300 行），一行一条，时间写法由调用方给（窗口里和列表一样）。
+    nonisolated static func logText(_ entries: [Entry], time: (Date) -> String) -> String {
+        entries.map { $0.line(time: time($0.date)) }.joined(separator: "\n")
     }
 
     /// 网页能力探测快照（只含布尔值与计数）
@@ -178,10 +208,10 @@ final class Diagnostics: ObservableObject {
         inputFocusResults = defaults.dictionary(forKey: "diag.inputFocus") as? [String: Int] ?? [:]
     }
 
+    /// 统一日志里每次都记一行；只有窗口里的列表合并连续重复的行。
     func log(_ category: String, _ message: String) {
         logger.info("[\(category, privacy: .public)] \(message, privacy: .public)")
-        entries.append(Entry(date: Date(), category: category, message: message))
-        if entries.count > 300 { entries.removeFirst(entries.count - 300) }
+        Self.append(category, message, at: Date(), to: &entries)
     }
 
     func recordHotKey() {
@@ -278,7 +308,7 @@ final class Diagnostics: ObservableObject {
         lines.append("[最近日志]")
         let tf = DateFormatter(); tf.dateFormat = "HH:mm:ss"
         for e in entries.suffix(80) {
-            lines.append("  \(tf.string(from: e.date)) [\(e.category)] \(e.message)")
+            lines.append("  " + e.line(time: tf.string(from: e.date)))
         }
         return lines.joined(separator: "\n")
     }

@@ -242,7 +242,7 @@ final class PageRevealTests: XCTestCase {
         controller.endLaunchScreen("网页已加载")
         controller.pageDidFinishLoading()
         try await pause(0.5)
-        XCTAssertEqual(diagnostics.entries.filter { $0.message.contains("启动画面结束") }.count, 1)
+        XCTAssertEqual(diagnostics.entries.filter { $0.message.contains("启动画面结束") }.reduce(0) { $0 + $1.count }, 1, "合并的重复行也要算上")
         XCTAssertFalse(logged("启动画面到时限"))
     }
 }
