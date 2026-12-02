@@ -8,19 +8,19 @@
 
 **按下快捷键，就能在原生 macOS 窗口中使用 ChatGPT。**
 
-项目使用 SwiftUI、AppKit 和 WKWebView 承载 ChatGPT 官方网页。默认 `⌥ Space` 唤出小窗，`⌃⌘F` 切换完整窗口，提供可配置快捷键、持久登录、页面缩放、后退 / 前进（`⌘[` / `⌘]` 或鼠标侧键）、最多 8 个聊天标签页（`⌘T`）及中简、中繁、英、日四种界面语言。对话和朗读由官方网页提供；本项目是独立应用，与 OpenAI 无隶属关系。
+项目使用 SwiftUI、AppKit 和 WKWebView 承载 ChatGPT 官方网页。默认 `⌥ Space` 唤出小窗，`⌃⌘F` 切换完整窗口，提供可配置快捷键、持久登录、页面缩放、后退 / 前进（`⌘[` / `⌘]` 或鼠标侧键）、最多 12 个聊天标签页（`⌘T`）及中简、中繁、英、日四种界面语言。对话和朗读由官方网页提供；本项目是独立应用，与 OpenAI 无隶属关系。
 
 这是采用 [Apache-2.0](LICENSE) 的**公开源码仓库**。源码、下载和用户反馈统一在本仓库。
 
-**[下载 0.1.0-beta.6（DMG）→](https://github.com/xtymac/ClassicCompanion/releases/download/v0.1.0-beta.6/ClassicCompanion-0.1.0-beta.6-20261129.1936-arm64.dmg)** · [版本说明](https://github.com/xtymac/ClassicCompanion/releases/tag/v0.1.0-beta.6) · [反馈](https://github.com/xtymac/ClassicCompanion/issues)
+**[下载 0.1.0-beta.7（DMG）→](https://github.com/xtymac/ClassicCompanion/releases/download/v0.1.0-beta.7/ClassicCompanion-0.1.0-beta.7-20261203.0142-arm64.dmg)** · [版本说明](https://github.com/xtymac/ClassicCompanion/releases/tag/v0.1.0-beta.7) · [反馈](https://github.com/xtymac/ClassicCompanion/issues)
 
-最新试用版：0.1.0-beta.6（构建 20261129.1936），预发布版，适用于 macOS 15 或更新版本的 Apple 芯片 Mac。已安装 0.1.0-beta.2、0.1.0-beta.3、0.1.0-beta.4 或 0.1.0-beta.5 的用户可以在 Classic Companion 菜单里选择“检查更新…”。已安装 0.1.0-beta.1 的用户需要手动安装一次本版，之后的版本可以在应用内更新。
+最新试用版：0.1.0-beta.7（构建 20261203.0142），预发布版，适用于 macOS 15 或更新版本的 Apple 芯片 Mac。已安装 0.1.0-beta.2、0.1.0-beta.3、0.1.0-beta.4、0.1.0-beta.5 或 0.1.0-beta.6 的用户可以在 Classic Companion 菜单里选择“检查更新…”。已安装 0.1.0-beta.1 的用户需要手动安装一次本版，之后的版本可以在应用内更新。
 
 ## 标签页
 
 <a href="assets/marketing/tabs-demo.mp4"><img src="assets/marketing/tabs-demo.gif" alt="标签页演示：只有一个对话时不显示标签栏，⌘T 新建标签页，⌘1 和 ⌘2 在两个对话之间切换，⌘W 关闭后标签栏消失" width="600"></a>
 
-一个窗口里最多开 8 个对话。只有一个对话时标签栏不显示；`⌘T` 新建标签页，`⌘1`–`⌘8` 切换，`⌘W` 关闭当前标签页。点击动图可打开[视频](assets/marketing/tabs-demo.mp4)（演示界面为英文）。
+一个窗口里最多开 12 个对话。只有一个对话时标签栏不显示；`⌘T` 新建标签页，`⌘1`–`⌘8` 切换，`⌘W` 关闭当前标签页。点击动图可打开[视频](assets/marketing/tabs-demo.mp4)（演示界面为英文）。
 
 ## 审查与验证
 
