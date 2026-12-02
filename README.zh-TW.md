@@ -8,19 +8,19 @@
 
 **按下快速鍵，就能在原生 macOS 視窗中使用 ChatGPT。**
 
-以 SwiftUI、AppKit 和 WKWebView 顯示 ChatGPT 官方網站。預設 `⌥ Space` 喚出小視窗，`⌃⌘F` 切換完整視窗，提供自訂快速鍵、登入狀態保留、頁面縮放、上一頁／下一頁（`⌘[` / `⌘]` 或滑鼠側鍵）、最多 8 個聊天分頁（`⌘T`），以及繁體中文、簡體中文、英文和日文介面。對話與朗讀由官方網站提供；這是與 OpenAI 無隸屬關係的獨立應用程式。
+以 SwiftUI、AppKit 和 WKWebView 顯示 ChatGPT 官方網站。預設 `⌥ Space` 喚出小視窗，`⌃⌘F` 切換完整視窗，提供自訂快速鍵、登入狀態保留、頁面縮放、上一頁／下一頁（`⌘[` / `⌘]` 或滑鼠側鍵）、最多 12 個聊天分頁（`⌘T`），以及繁體中文、簡體中文、英文和日文介面。對話與朗讀由官方網站提供；這是與 OpenAI 無隸屬關係的獨立應用程式。
 
 這是採用 [Apache-2.0](LICENSE) 的**公開原始碼儲存庫**。原始碼、下載及使用者意見統一於本儲存庫。
 
-**[下載 0.1.0-beta.6（DMG）→](https://github.com/xtymac/ClassicCompanion/releases/download/v0.1.0-beta.6/ClassicCompanion-0.1.0-beta.6-20261129.1936-arm64.dmg)** · [版本說明](https://github.com/xtymac/ClassicCompanion/releases/tag/v0.1.0-beta.6) · [回饋](https://github.com/xtymac/ClassicCompanion/issues)
+**[下載 0.1.0-beta.7（DMG）→](https://github.com/xtymac/ClassicCompanion/releases/download/v0.1.0-beta.7/ClassicCompanion-0.1.0-beta.7-20261203.0142-arm64.dmg)** · [版本說明](https://github.com/xtymac/ClassicCompanion/releases/tag/v0.1.0-beta.7) · [回饋](https://github.com/xtymac/ClassicCompanion/issues)
 
-最新試用版：0.1.0-beta.6（建置 20261129.1936），預先發布版本，適用於 macOS 15 或以上版本的 Apple 晶片 Mac。已安裝 0.1.0-beta.2、0.1.0-beta.3、0.1.0-beta.4 或 0.1.0-beta.5 的使用者可以在 Classic Companion 選單中選擇「檢查更新項目⋯」。已安裝 0.1.0-beta.1 的使用者需要手動安裝一次本版，之後的版本可以在 App 內更新。
+最新試用版：0.1.0-beta.7（建置 20261203.0142），預先發布版本，適用於 macOS 15 或以上版本的 Apple 晶片 Mac。已安裝 0.1.0-beta.2、0.1.0-beta.3、0.1.0-beta.4、0.1.0-beta.5 或 0.1.0-beta.6 的使用者可以在 Classic Companion 選單中選擇「檢查更新項目⋯」。已安裝 0.1.0-beta.1 的使用者需要手動安裝一次本版，之後的版本可以在 App 內更新。
 
 ## 分頁
 
 <a href="assets/marketing/tabs-demo.mp4"><img src="assets/marketing/tabs-demo.gif" alt="分頁示範：只有一個對話時不顯示分頁列，⌘T 新增分頁，⌘1 和 ⌘2 在兩個對話之間切換，⌘W 關閉後分頁列消失" width="600"></a>
 
-一個視窗裡最多開 8 個對話。只有一個對話時不顯示分頁列；`⌘T` 新增分頁，`⌘1`–`⌘8` 切換，`⌘W` 關閉目前的分頁。點選動畫可開啟[影片](assets/marketing/tabs-demo.mp4)（示範介面為英文）。
+一個視窗裡最多開 12 個對話。只有一個對話時不顯示分頁列；`⌘T` 新增分頁，`⌘1`–`⌘8` 切換，`⌘W` 關閉目前的分頁。點選動畫可開啟[影片](assets/marketing/tabs-demo.mp4)（示範介面為英文）。
 
 ## 審查與驗證
 
