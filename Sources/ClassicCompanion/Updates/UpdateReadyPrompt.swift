@@ -32,8 +32,8 @@ struct UpdateNotes: Equatable {
     }
 }
 
-/// 确认窗口出现后的 1 秒内主按钮不可用：刚选“检查更新…”或正在打字时，按住的回车（自动重复）
-/// 或多按的一下不会直接落到“下载并安装”上。
+/// 确认窗口出现后的 1 秒内，主按钮不接受键盘（回车、空格）：刚选“检查更新…”或正在打字时，按住的回车（自动重复）
+/// 或多按的一下不会直接落到“下载并安装”上。按钮一直是正常可点的样子，鼠标随时能点（用户 2026-12-03）。
 @MainActor
 final class UpdatePromptGate: ObservableObject {
     @Published private(set) var isOpen = true
@@ -47,6 +47,11 @@ final class UpdatePromptGate: ObservableObject {
             guard let self, self.generation == mine else { return }
             self.isOpen = true
         }
+    }
+
+    /// 主按钮被这个事件触发时是否执行。只挡计时期间的键盘按键；鼠标点击和别的来源（辅助功能等）照常。
+    func allows(_ eventType: NSEvent.EventType?) -> Bool {
+        isOpen || eventType != .keyDown
     }
 }
 
@@ -89,9 +94,10 @@ struct UpdateReadyView: View {
                 Button(L10n.string("update.ready.later"), action: onLater)
                     .keyboardShortcut(.cancelAction)
                 // 回车只在这个窗口是键盘焦点时生效；窗口出现时不会从聊天窗口抢走焦点（UpdatePromptWindow.present）。
-                Button(L10n.string("\(kind.keyPrefix).install"), action: onInstall)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!gate.isOpen)
+                Button(L10n.string("\(kind.keyPrefix).install")) {
+                    if gate.allows(NSApp.currentEvent?.type) { onInstall() }
+                }
+                .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
