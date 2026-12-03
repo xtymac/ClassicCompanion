@@ -50,8 +50,9 @@ final class UpdatePromptGate: ObservableObject {
     }
 
     /// 主按钮被这个事件触发时是否执行。只挡计时期间的键盘按键；鼠标点击和别的来源（辅助功能等）照常。
+    /// 按下和松开都挡：焦点在按钮上时空格在哪一步触发按钮由 SwiftUI 决定，测试环境里无法实际按出来。
     func allows(_ eventType: NSEvent.EventType?) -> Bool {
-        isOpen || eventType != .keyDown
+        isOpen || (eventType != .keyDown && eventType != .keyUp)
     }
 }
 
