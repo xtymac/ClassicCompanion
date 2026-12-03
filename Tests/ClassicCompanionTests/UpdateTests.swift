@@ -385,11 +385,13 @@ final class UpdateTests: XCTestCase {
         let gate = UpdatePromptGate()
         gate.hold(for: 60)
         XCTAssertFalse(gate.allows(.keyDown), "刚出现时按住或多按的回车不确认")
+        XCTAssertFalse(gate.allows(.keyUp), "焦点按钮上的空格不管在按下还是松开时触发都不确认")
         XCTAssertTrue(gate.allows(.leftMouseUp), "鼠标随时能点")
         XCTAssertTrue(gate.allows(.leftMouseDown))
         XCTAssertTrue(gate.allows(nil), "没有当前事件（辅助功能等）照常")
         let open = UpdatePromptGate()
         XCTAssertTrue(open.allows(.keyDown))
+        XCTAssertTrue(open.allows(.keyUp))
     }
 
     /// 窗口出现后主按钮的键盘触发先停 1 秒，然后自动恢复；重新叫回窗口时重新计时。
