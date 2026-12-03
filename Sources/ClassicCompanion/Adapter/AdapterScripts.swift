@@ -337,7 +337,9 @@ enum AdapterScripts {
     /// 2. 用播放键暂停的朗读可以再按一次继续。官方页面把 pause 事件当成“停止”，会清空这个 audio，之后无法继续。
     ///    不是页面自己调用 pause() 引起的暂停（播放键、控制中心）不让页面看到，也不静音：朗读停在原处，本应用仍是
     ///    “正在播放”，再按播放键由系统继续播放。
-    /// 只动自己静音过的 audio，页面自己设的静音不碰；只管 audio，不管 video。
+    /// 只管朗读用的播放器：它是不在文档里的 audio。文档里的 audio（普通播放器）和 video 一律不碰，它们的 pause 事件照常送达。
+    /// 页面调用过几次 pause() 就放行几个 pause 事件（按次数记，不靠 play 事件清除：play() 之后马上 pause() 时，
+    /// 先排队的 play 事件会在 pause 事件之前到）。只动自己静音过的 audio，页面自己设的静音不碰。
     /// 跑在页面自己的环境里（朗读用的播放器不在文档里，只能在这里接住 play() 和 pause()）。不读正文、地址和音频内容。
     /// window[Symbol.for('cc.readAloudReleaseMediaKey')]() 还原。
     static let readAloudReleaseMediaKeyUserScript = """
@@ -345,7 +347,7 @@ enum AdapterScripts {
       const KEY = Symbol.for('cc.readAloudReleaseMediaKey');
       if (window[KEY]) return;
       const proto = HTMLMediaElement.prototype, play = proto.play, pause = proto.pause;
-      const seen = new WeakSet(), ours = new WeakSet(), byPage = new WeakSet();
+      const seen = new WeakSet(), ours = new WeakSet(), byPage = new WeakMap();
       let on = true;
       const mute = (el) => {
         if (el.muted) return;
@@ -359,28 +361,37 @@ enum AdapterScripts {
       };
       const paused = (e) => {
         const el = e.target;
-        if (!on) return;
+        if (!on || el.isConnected) return;
         if (el.ended) return;                       // 播完：照常交给页面，ended 里静音
-        if (byPage.has(el)) { byPage.delete(el); mute(el); return; }
+        const n = byPage.get(el) || 0;
+        if (n > 0) {                                // 页面自己停止：照常交给页面；这时仍停着才静音
+          byPage.set(el, n - 1);
+          if (el.paused) mute(el);
+          return;
+        }
         e.stopImmediatePropagation();               // 播放键等系统暂停：页面不知道，可以继续
       };
       const watch = (el) => {
         if (seen.has(el)) return;
         seen.add(el);
         el.addEventListener('pause', paused, true);
-        el.addEventListener('ended', (e) => { if (on) mute(e.target); });
-        el.addEventListener('play', (e) => { byPage.delete(e.target); unmute(e.target); }, true);
+        el.addEventListener('ended', (e) => { if (on && !e.target.isConnected) mute(e.target); });
+        el.addEventListener('play', (e) => { unmute(e.target); }, true);
+        el.addEventListener('emptied', (e) => { byPage.delete(e.target); }, true);
       };
       const wrappedPlay = function () {
         try {
-          if (on && this instanceof HTMLAudioElement) { watch(this); byPage.delete(this); unmute(this); }
+          if (on && this instanceof HTMLAudioElement) {
+            if (!this.isConnected) watch(this);
+            unmute(this);
+          }
         } catch (e) {}
         return Reflect.apply(play, this, arguments);
       };
       const wrappedPause = function () {
         try {
-          if (on && this instanceof HTMLAudioElement && seen.has(this)) {
-            if (!this.paused) byPage.add(this);
+          if (on && this instanceof HTMLAudioElement && seen.has(this) && !this.isConnected) {
+            if (!this.paused) byPage.set(this, (byPage.get(this) || 0) + 1);
             else if (!this.ended) mute(this);       // 已被播放键暂停，页面这时才停止：现在让出
           }
         } catch (e) {}
