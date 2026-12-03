@@ -380,7 +380,19 @@ final class UpdateTests: XCTestCase {
         XCTAssertEqual(pendingChanges, ["20261117.0000", nil])
     }
 
-    /// 窗口出现后主按钮先停 1 秒，然后自动恢复；重新叫回窗口时重新计时。
+    /// 计时期间只挡键盘按键，鼠标点击照常；计时结束后都放行。
+    func testPromptGateBlocksOnlyKeysWhileHolding() {
+        let gate = UpdatePromptGate()
+        gate.hold(for: 60)
+        XCTAssertFalse(gate.allows(.keyDown), "刚出现时按住或多按的回车不确认")
+        XCTAssertTrue(gate.allows(.leftMouseUp), "鼠标随时能点")
+        XCTAssertTrue(gate.allows(.leftMouseDown))
+        XCTAssertTrue(gate.allows(nil), "没有当前事件（辅助功能等）照常")
+        let open = UpdatePromptGate()
+        XCTAssertTrue(open.allows(.keyDown))
+    }
+
+    /// 窗口出现后主按钮的键盘触发先停 1 秒，然后自动恢复；重新叫回窗口时重新计时。
     func testPromptGateHoldsTheMainButtonBriefly() {
         let gate = UpdatePromptGate()
         XCTAssertTrue(gate.isOpen)
