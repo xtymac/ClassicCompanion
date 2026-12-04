@@ -913,6 +913,23 @@ final class PageTests: XCTestCase {
     </header><main>x</main>
     """
 
+    /// 页头那一条里网页放进来的别的图标按钮（说明里是标题之类的内容）：只记 other，说明的原文不进探针的结果。
+    func testProbeNeverCopiesUnknownIconLabels() async throws {
+        let web = try await page("""
+        <header><button aria-label="New chat"><svg width="16" height="16"></svg></button></header>
+        <main style="position:fixed;top:0;left:200px">
+          <button aria-label="Private sample title 4711"><svg width="16" height="16"></svg></button>
+          <button><svg width="16" height="16"></svg></button>
+        </main>
+        """)
+        let result = try await asyncJS(web, AdapterScripts.probe)
+        let raw = try XCTUnwrap(result as? String)
+        let hits = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])?["hits"] as? [String: String])
+        XCTAssertEqual(hits["headerIcons"], "New chat|other|-")
+        XCTAssertFalse(raw.contains("Private sample title"), "不认得的说明不出去")
+        XCTAssertFalse(raw.contains("4711"))
+    }
+
     func testQuickWindowHidesTheButtonsByTheirLabelsWhenThereAreNoTestIDs() async throws {
         let web = try await page(labelledHeader)
         _ = try await js(web, AdapterScripts.quickHideUserScript + "\n0")
