@@ -42,6 +42,9 @@ final class ChatTab {
     /// 在后台打开、第一次加载时在显示着的页面下面渲染，等着到点藏起（ChatTabs.stopRenderingBehind(_:after:_:)）。
     /// 藏起一次或显示过以后不再等：之后的到点不动它。
     var awaitsBackgroundHide = false
+    /// 这一页（这次加载以来）在后台排过版的宽度（点，取整）：现在的和先排过一遍的另一种模式的（ChatTabs.warmHiddenTabs）。
+    /// 重新加载完成时清空。
+    var warmedWidths: Set<Int> = []
     /// 上一次读到的这一页的网页媒体状态（每秒读选中的那一页，ChatTabs.mediaTick()；只用来写“变了”的日志）。
     /// 每页一份：切换标签页后第一次读到的和换上来的这一页自己上次的比，不和换走的那一页的比。
     var mediaState = "none"

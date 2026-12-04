@@ -1743,11 +1743,65 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// view 藏在容器里、要补排版（catchUpReason(for:)）、现在可以在后台排：没有在切模式、补排版，它不在下面渲染
     /// （在后台加载的、在播放声音的有自己的安排）、没有为朗读留着、不是正在等换上去或还盖着的那个。
     func hiddenNeedsLayout(_ view: WKWebView) -> Bool {
+        hiddenCanLayOut(view) && catchUpReason(for: view) != nil
+    }
+
+    /// view 藏在容器里、现在可以在后台排（hiddenNeedsLayout(_:) 里“能不能排”的那一半）。
+    private func hiddenCanLayOut(_ view: WKWebView) -> Bool {
         guard view !== webView, layoutChange == nil, catchUp == nil,
               pendingSwap?.cover !== view, pendingSwap?.incoming !== view,
               let hidden = hiddenWebViews[ObjectIdentifier(view)],
               !hidden.rendersBehind, !hidden.heldForReadAloud else { return false }
-        return catchUpReason(for: view) != nil
+        return true
+    }
+
+    // MARK: - 藏着的网页视图先按另一种模式的大小排一遍（用户 12-05）
+    //
+    // 用户 12-05：启动后第一次切到完整窗口，紧接着切标签页还是卡。计时日志（12-04）：每个页面第一次按另一种宽度排版
+    // 0.6–0.9 秒，之后再排 0.05–0.15 秒。所以藏着、已经按现在的大小排好的标签页，ChatTabs 在后台让它先按另一种模式的大小
+    // 排一遍、再排回现在的大小（warmHiddenTabs）：之后切模式，不管是后台那一轮还是切换时的补排版，都是“之后再排”。
+
+    /// 另一种模式（小窗 ↔ 完整窗口）下容器的大小：现在的容器大小加上窗口大小的差。没有窗口、不在屏幕上、正在切模式：nil。
+    func otherModeContainerSize() -> NSSize? {
+        guard let window, let screen = window.screen, layoutChange == nil else { return nil }
+        let other = modeFrame(mode == .quick ? fullSizes.size ?? Self.fullSize : Self.quickSize, on: screen).size
+        let now = webContainer.bounds.size
+        let size = NSSize(width: now.width + other.width - window.frame.width,
+                          height: now.height + other.height - window.frame.height)
+        return size.width > 0 && size.height > 0 ? size : nil
+    }
+
+    /// 容器现在的大小（藏着的网页视图排好版时该是的大小）。
+    var containerSize: NSSize { webContainer.bounds.size }
+
+    /// 开始让藏着、已经按现在的大小排好版的 view 按 size 排一遍：改成 size、放在下面渲染，排版记作“不知道”。
+    /// 返回这一次的编号；现在排不了、它本来就要补排版（那是 beginHiddenLayout(_:) 的事）：nil。
+    /// 之后 continueHiddenLayout(_:pass:) 改回容器的大小，endHiddenLayout 照常结束。
+    func beginHiddenWarmUp(_ view: WKWebView, size: NSSize) -> Int? {
+        guard hiddenCanLayOut(view), catchUpReason(for: view) == nil,
+              let old = hiddenWebViews[ObjectIdentifier(view)] else { return nil }
+        NSLayoutConstraint.deactivate(old.fixed)
+        hideInContainer(view, fill: [], size: size, laidOut: nil, behind: true)
+        hiddenLayoutPasses += 1
+        hiddenWebViews[ObjectIdentifier(view)]?.since = old.since
+        hiddenWebViews[ObjectIdentifier(view)]?.layoutPass = hiddenLayoutPasses
+        webContainer.layoutSubtreeIfNeeded()
+        return hiddenLayoutPasses
+    }
+
+    /// 先排一遍的第二步：view 还是 pass 那一次的样子、没有在切模式，就改回容器现在的大小，返回这个大小；不是：nil。
+    func continueHiddenLayout(_ view: WKWebView, pass: Int) -> NSSize? {
+        let id = ObjectIdentifier(view)
+        guard view !== webView, layoutChange == nil, let old = hiddenWebViews[id], old.layoutPass == pass,
+              old.rendersBehind else { return nil }
+        webContainer.superview?.layoutSubtreeIfNeeded()
+        let size = webContainer.bounds.size
+        NSLayoutConstraint.deactivate(old.fixed)
+        hideInContainer(view, fill: [], size: size, laidOut: nil, behind: true)
+        hiddenWebViews[id]?.since = old.since
+        hiddenWebViews[id]?.layoutPass = pass
+        webContainer.layoutSubtreeIfNeeded()
+        return size
     }
 
     /// 藏着的 view 报的页面底色和显示着的页面一样深浅（不知道显示着的深浅时也算一样）。藏起的网页不画，系统换了深浅色
