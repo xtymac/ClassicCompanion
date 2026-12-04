@@ -532,7 +532,7 @@ final class HotKeyTests: XCTestCase {
         clock.runScheduled()
         XCTAssertNil(model.message, "改成功了，不是错误")
         XCTAssertEqual(model.notice, HotKeyRecorderModel.conflictNotice(apps: ["Gemini"]))
-        XCTAssertEqual(log.lines.last, "录制后新出现窗口：Gemini")
+        XCTAssertEqual(log.lines.last, "录制后新出现窗口：1 个应用", "日志不写应用的名字")
     }
 
     @MainActor func testNoNewWindowMeansNoNotice() {

@@ -163,7 +163,8 @@ final class HotKeyRecorderModel: ObservableObject {
             apps.append(app)
         }
         guard !apps.isEmpty else { log("录制后没有新窗口"); return }
-        log("录制后新出现窗口：\(apps.joined(separator: "、"))")
+        // 日志不写是哪些应用（报告会被贴到公开的 Issue）；名字只出现在给用户看的提示里。
+        log("录制后新出现窗口：\(apps.count) 个应用")
         notice = Self.conflictNotice(apps: apps)
     }
 
