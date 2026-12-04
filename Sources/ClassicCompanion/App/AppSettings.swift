@@ -48,8 +48,12 @@ final class AppSettings: ObservableObject {
     @Published var escapeHidesWindow: Bool {
         didSet { defaults.set(escapeHidesWindow, forKey: "escapeHidesWindow") }
     }
+    /// 关着时不记对话地址和标签页（lastConversationURL、openTabs），关掉的那一刻把记下的也删掉。
     @Published var restoreLastConversation: Bool {
-        didSet { defaults.set(restoreLastConversation, forKey: "restoreLastConversation") }
+        didSet {
+            defaults.set(restoreLastConversation, forKey: "restoreLastConversation")
+            if !restoreLastConversation { forgetConversations() }
+        }
     }
 
     /// 是否允许其他应用读取网页内容。默认拦截：放行后官方弹层开关时页面会卡十几秒（见 CompanionWebView）。
@@ -78,14 +82,26 @@ final class AppSettings: ObservableObject {
         set { defaults.set(newValue, forKey: "tabs.severalTabsTipShown") }
     }
 
-    /// 仅保存对话路径（不含 query），用于重启后恢复。
+    /// 仅保存对话路径（不含 query），用于重启后恢复。“恢复上次对话”关着时不存：地址里有对话 id。
     var lastConversationURL: URL? {
         get { defaults.string(forKey: "lastConversationURL").flatMap(URL.init(string:)) }
-        set { defaults.set(newValue?.absoluteString, forKey: "lastConversationURL") }
+        set {
+            guard restoreLastConversation else { return forgetConversations() }
+            defaults.set(newValue?.absoluteString, forKey: "lastConversationURL")
+        }
+    }
+
+    /// 为下次启动记下的对话地址和标签页（含标题）的三个键。
+    static let conversationKeys = ["lastConversationURL", "tabs.open", "tabs.openSelected"]
+
+    /// 删掉为下次启动记下的对话地址和标签页。
+    private func forgetConversations() {
+        Self.conversationKeys.forEach(defaults.removeObject(forKey:))
     }
 
     /// 退出时开着的标签页（ChatTabs.savedTabs()，AppDelegate 退出时记下），下次启动放回（ChatTabs.restore(_:)）。
     /// 只在本机的偏好设置里：每个标签页的对话路径（不含 query）和标签上的标题。没存过是空的。
+    /// “恢复上次对话”关着时不存，读出来是空的。
     var openTabs: SavedTabs {
         get {
             let list = defaults.array(forKey: "tabs.open") as? [[String: String]] ?? []
@@ -96,6 +112,7 @@ final class AppSettings: ObservableObject {
             return SavedTabs(tabs: tabs, selected: selected)
         }
         set {
+            guard restoreLastConversation else { return forgetConversations() }
             defaults.set(newValue.tabs.map { tab in
                 var entry = ["url": tab.url.absoluteString]
                 if let title = tab.title { entry["title"] = title }
@@ -137,6 +154,8 @@ final class AppSettings: ObservableObject {
         smoothWheelScrolling = defaults.bool(forKey: "smoothWheelScrolling")
         pageZoom = PageZoom.nearestLevel(to: defaults.double(forKey: "pageZoom"))
         wakeWindowMode = defaults.string(forKey: "wakeWindowMode").flatMap(WakeWindowMode.init(rawValue:)) ?? .keepLast
+        // 以前的版本在“恢复上次对话”关着时照样记：关着的把留下的删掉。
+        if !restoreLastConversation { forgetConversations() }
     }
 }
 
