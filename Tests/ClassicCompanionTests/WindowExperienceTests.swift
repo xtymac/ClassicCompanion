@@ -530,19 +530,23 @@ final class WindowExperienceTests: XCTestCase {
         XCTAssertEqual(controller.mode, .full)
     }
 
-    /// 小窗双击也铺满，并成为完整窗口；再双击回到完整窗口平时的大小；用按钮切回小窗时小窗回到原来的位置。
-    @MainActor func testZoomFromTheQuickWindowBecomesTheFullWindow() throws {
+    /// 用户（2026-12-04）：双击一级一级放大。小窗双击先变成完整窗口，完整窗口再双击才铺满，再双击回到完整窗口；双击不缩回小窗。
+    @MainActor func testDoubleClickStepsFromQuickToFullThenFillsAndRestores() throws {
         let (controller, window, _, page) = try switchFixture()
         let quick = window.frame
         let visible = try XCTUnwrap(window.screen).visibleFrame
-        controller.zoom()
-        XCTAssertEqual(window.frame, visible)
-        XCTAssertEqual(controller.mode, .full)
-        controller.zoom()
+        controller.barDoubleClick()
+        page.finishLayout.last?()
         XCTAssertEqual(controller.mode, .full)
         let full = ChatWindowController.fullSize
-        XCTAssertEqual(window.frame.size, NSSize(width: min(full.width, visible.width), height: min(full.height, visible.height)))
-        controller.zoom()
+        XCTAssertEqual(window.frame.size, NSSize(width: min(full.width, visible.width), height: min(full.height, visible.height)),
+                       "小窗双击得到平时的完整窗口，不直接铺满")
+        let fullFrame = window.frame
+        controller.barDoubleClick()
+        XCTAssertEqual(window.frame, visible)
+        controller.barDoubleClick()
+        XCTAssertEqual(window.frame, fullFrame)
+        XCTAssertEqual(controller.mode, .full, "双击不缩回小窗")
         controller.toggleMode()
         page.finishLayout.last?()
         XCTAssertEqual(controller.mode, .quick)
