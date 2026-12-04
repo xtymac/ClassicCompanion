@@ -1415,6 +1415,9 @@ final class ChatTabs {
                   self.playingBehind !== tab,
                   self.windowController.stopRenderingBehind(tab.runtime.webView) else { return }
             self.log(tab, "tabs", "后台打开的页面藏起：\(reason)")
+            // 它在下面渲染的时候窗口变过大小（启动后放回的标签页还在加载就切了模式）：那一轮后台排版跳过了它
+            // （hiddenNeedsLayout：在下面渲染的不排），之后没有人再排，第一次切换过去才补排版（用户 12-04）。藏起以后再来一轮。
+            if self.windowController.hiddenNeedsLayout(tab.runtime.webView) { self.relayoutHiddenTabsSoon() }
         }
     }
 
