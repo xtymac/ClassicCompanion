@@ -67,8 +67,8 @@ enum AdapterScripts {
     }
     """
 
-    /// 页面能力探测：返回布尔值、计数、主机名、页头控件的 data-testid 和图标按钮的 aria-label（ChatGPT 自己的按钮名，
-    /// 不超过 40 字）。不返回任何正文、标题或输入框内容；带文字的控件只记 T。
+    /// 页面能力探测：返回布尔值、计数、主机名、页头控件的 data-testid 和图标按钮的固定名字（认得的那几个，别的只记 other）。
+    /// 不返回任何正文、标题、输入框内容或 aria-label 的原文；带文字的控件只记 T。
     static let probe = selectors + """
     const input = pick(CAND.input);
     const active = document.activeElement;
@@ -84,8 +84,14 @@ enum AdapterScripts {
     const header = [...document.querySelectorAll('button, a, [role="button"]')]
       .filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.top >= 0 && r.bottom <= 72; });
     hits.headerIds = header.map(el => (el.getAttribute('data-testid') || '?').replace(/[0-9a-f-]{8,}/gi, '<id>')).join('|') || '-';
-    // 页头看得见的图标按钮的说明（ChatGPT 自己的按钮名，不超过 40 字）；带文字的控件只记 T，不读文字。
-    hits.headerIcons = header.map(el => el.innerText.trim() ? 'T' : (el.getAttribute('aria-label') || '-').slice(0, 40)).join('|') || '-';
+    // 页头看得见的图标按钮：认得的写固定的名字（ChatGPT 自己的按钮名，实测见过的那几个），别的有说明的只记 other，
+    // 没有说明的记 -；带文字的控件只记 T。说明的原文不出去：这块区域里可能有网页放进来的别的按钮（说明里是标题之类）。
+    const KNOWN_ICONS = ['Show sidebar', 'New chat', 'Open conversation options'];
+    hits.headerIcons = header.map(el => {
+      if (el.innerText.trim()) return 'T';
+      const label = (el.getAttribute('aria-label') || '').trim();
+      return !label ? '-' : (KNOWN_ICONS.includes(label) ? label : 'other');
+    }).join('|') || '-';
     return JSON.stringify({
       hits,
       host: location.hostname,

@@ -5,8 +5,8 @@ import CompanionCore
 
 /// 脱敏诊断。不记录聊天正文、回答全文、对话标题、对话 id、凭证或完整 URL。
 /// 记录的是功能状态、计数、耗时和错误类别，另有这些环境信息：构建、macOS 版本、快捷键、User-Agent、
-/// 界面语言和系统首选语言的代码、页面地址的主机名和路径类别（Redactor）、页头控件的 data-testid 和
-/// ChatGPT 自己的图标按钮名。报告和日志里不写别的应用的名字、bundle id 和显示器名称：前台应用只在
+/// 界面语言和系统首选语言的代码、页面地址的主机名和路径类别（Redactor：别的网站只有主机名，邮件、电话
+/// 这类链接只有协议名）、页头控件的 data-testid 和认得的图标按钮的固定名字。报告和日志里不写别的应用的名字、bundle id 和显示器名称：前台应用只在
 /// 本机的诊断窗口和偏好设置（diag.apps）里。
 @MainActor
 final class Diagnostics: ObservableObject {

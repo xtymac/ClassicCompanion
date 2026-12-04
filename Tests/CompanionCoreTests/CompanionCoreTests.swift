@@ -118,6 +118,28 @@ import Testing
         #expect(Redactor.describe(URL(string: "https://auth.openai.com/log-in/password")) == "https://auth.openai.com/log-in/…")
         #expect(Redactor.describe(URL(string: "https://chatgpt.com/")) == "https://chatgpt.com/")
     }
+
+    /// 邮件、电话这类链接只写协议名：冒号后面的邮箱、号码不进日志。
+    @Test func keepsOnlyTheSchemeOfNonWebLinks() {
+        #expect(Redactor.describe(URL(string: "mailto:sample@example.org?subject=Hi")) == "mailto:<…>")
+        #expect(Redactor.describe(URL(string: "tel:+15550100123")) == "tel:<…>")
+        #expect(Redactor.describe(URL(string: "sms:+15550100123")) == "sms:<…>")
+        #expect(Redactor.describe(URL(string: "about:blank")) == "about:<…>")
+        #expect(Redactor.describe(URL(string: "blob:https://chatgpt.com/abc")) == "blob:<…>")
+        for link in ["mailto:sample@example.org", "tel:+15550100123", "MAILTO:sample@example.org"] {
+            let line = Redactor.describe(URL(string: link))
+            #expect(!line.contains("sample") && !line.contains("example.org") && !line.contains("5550100123"))
+        }
+    }
+
+    /// 别的网站的路径不留（第一段可能是用户名）；ChatGPT 和 OpenAI 自己的主机留第一段。
+    @Test func dropsPathsOfOtherSites() {
+        #expect(Redactor.describe(URL(string: "https://example.org/sample-user/repo?tab=1")) == "https://example.org/<other>?<redacted>")
+        #expect(Redactor.describe(URL(string: "https://example.org/")) == "https://example.org/")
+        #expect(Redactor.describe(URL(string: "https://notopenai.com/sample-user")) == "https://notopenai.com/<other>")
+        #expect(Redactor.describe(URL(string: "https://chatgpt.com/share/abc-123")) == "https://chatgpt.com/share/…")
+        #expect(Redactor.describe(URL(string: "https://help.openai.com/en/articles/1")) == "https://help.openai.com/en/…")
+    }
 }
 
 @Suite struct SegmenterTests {
