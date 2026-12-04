@@ -888,9 +888,10 @@ enum AdapterScripts {
         const box = f.closest('[role="presentation"]');
         if (!box || grown.has(box) || box.closest('[data-turn-key]')) return;
         // 用户点过网页自己的展开 / 收起按钮：高度交给网页，直到这个按钮消失（文字发出去或删到一屏放得下）。
-        if (sizedByUser.has(box)) {
+        // 记在页面上而不是这一层上：网页展开、收起或重新聚焦时可能换掉这一层，换了也不能再放大。
+        if (sizedByUser) {
           if (f.closest('form')?.querySelector(SIZE_BUTTON)) return;
-          sizedByUser.delete(box);
+          sizedByUser = false;
         }
         grown.set(box, [box.style.getPropertyValue('max-height'), box.style.getPropertyPriority('max-height')]);
         box.style.setProperty('max-height', '70dvh', 'important');
@@ -900,16 +901,17 @@ enum AdapterScripts {
       // 收起时网页把这一层限制在窗口高度的 25%，展开时不限；文字少到放得下时按钮消失，这一层本身不换。
       // 点了这个按钮就把我们的上限拿掉，网页的展开、收起照常生效；按钮消失后（新的一段文字）再按 70% 自动变高。
       const SIZE_BUTTON = 'button[aria-pressed]';
-      const sizedByUser = new WeakSet();
+      // 按下时就交还（不等 click：网页可能在按下时就重画按钮，click 落不到它上面）；click 再来一次也无妨。
+      let sizedByUser = false;
       const composerSizeButton = e => {
         const form = e.target instanceof Element && e.target.closest(SIZE_BUTTON)?.closest('form[data-chatgpt-composer]');
-        const box = form && form.querySelector('[contenteditable="true"], textarea')?.closest('[role="presentation"]');
-        if (!box) return;
-        sizedByUser.add(box);
-        const saved = grown.get(box);
-        if (!saved) return;
-        grown.delete(box);
-        saved[0] ? box.style.setProperty('max-height', saved[0], saved[1]) : box.style.removeProperty('max-height');
+        if (!form) return;
+        sizedByUser = true;
+        grown.forEach(([v, p], box) => {
+          if (box.isConnected && !form.contains(box)) return;
+          grown.delete(box);
+          v ? box.style.setProperty('max-height', v, p) : box.style.removeProperty('max-height');
+        });
       };
       // 网页换掉那一层（单行变多行）时光标还在里面、不会再报 focusin：打字时再看一次。
       // 粘贴是网页自己处理的，不报 input（用户 12-02：粘贴后要再点一下才变高）：粘贴后等它放进去再看两次。
@@ -970,7 +972,7 @@ enum AdapterScripts {
       const listeners = [
         [window, 'keydown', capture, true], [window, 'keydown', bubble, false],
         [window, 'focusin', editFocus, true], [window, 'focusout', editFocus, true],
-        [window, 'mouseover', editHover, true], [window, 'click', focusNewEdit, true], [window, 'click', composerSizeButton, true],
+        [window, 'mouseover', editHover, true], [window, 'click', focusNewEdit, true], [window, 'pointerdown', composerSizeButton, true], [window, 'click', composerSizeButton, true],
         [window, 'input', composerInput, true], [window, 'paste', composerInput, true],
         [window, 'compositionstart', composition, true], [window, 'compositionend', composition, true],
         [window, 'resize', resized, false], [window, 'focusin', focusMove, true], [window, 'focusout', focusMove, true],
