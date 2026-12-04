@@ -645,6 +645,23 @@ final class PageTests: XCTestCase {
             """) as? [String] ?? []
     }
 
+    func testCodeBlocksUseTheBodyTextSize() async throws {
+        let web = try await page("""
+            <main><p id="p">text <code id="inline" style="font-size:14px">x</code></p>
+            <pre style="font-size:14px"><div id="head">js</div><code id="code" style="font-size:14px">let a = 1</code></pre>
+            <pre><div class="cm-content" id="cm" style="font-size:13px">let b</div></pre></main>
+            <pre><code id="outside" style="font-size:14px">no</code></pre>
+            """)
+        _ = try await js(web, AdapterScripts.codeFontUserScript + "\n0")
+        _ = try await js(web, AdapterScripts.codeFontUserScript + "\n0")
+        let sizes = try await js(web, """
+            ['p', 'code', 'cm', 'inline', 'head', 'outside'].map(id => getComputedStyle(document.getElementById(id)).fontSize)
+            """) as? [String] ?? []
+        XCTAssertEqual(sizes, ["16px", "16px", "16px", "14px", "14px", "14px"])
+        let left = try await js(web, "window.__ccRemoveCodeFont(); document.querySelectorAll('#cc-code-font').length") as? Int
+        XCTAssertEqual(left, 0)
+    }
+
     func testQuickWindowHidesChatGPTsSidebarAndNewChatButtonsOnly() async throws {
         let web = try await page(chatHeader)   // 720 宽：小窗
         _ = try await js(web, AdapterScripts.quickHideUserScript + "\n0")

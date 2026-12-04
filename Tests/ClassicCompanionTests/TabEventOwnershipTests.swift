@@ -962,16 +962,16 @@ final class TabEventOwnershipTests: XCTestCase {
         XCTAssertTrue(a.runtime.webView.blockAccessibility)
 
         let scripts = { (tab: ChatTab) in tab.runtime.webView.configuration.userContentController.userScripts.count }
-        XCTAssertEqual(scripts(b), 6)
-        XCTAssertEqual(scripts(a), 6)
+        XCTAssertEqual(scripts(b), 7)
+        XCTAssertEqual(scripts(a), 7)
         rig.settings.webEnhancements = false
         rig.tabs.applyEnhancementScripts()
         XCTAssertEqual(scripts(b), 0)
         XCTAssertEqual(scripts(a), 0)
         rig.settings.webEnhancements = true
         rig.tabs.applyEnhancementScripts()
-        XCTAssertEqual(scripts(b), 6)
-        XCTAssertEqual(scripts(a), 6)
+        XCTAssertEqual(scripts(b), 7)
+        XCTAssertEqual(scripts(a), 7)
 
         let popups = [b, a].map { tab -> NSWindow in
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
