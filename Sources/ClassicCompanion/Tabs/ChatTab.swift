@@ -39,6 +39,9 @@ final class ChatTab {
     /// （ChatTabs.tabShownAndLaidOut(_:)）再放回。一页最多一个（新的顶掉旧的，旧的丢弃）。
     /// 连续性规则说丢弃时（这一页在后台换了页面、提交过）当场丢弃并清掉网页里的；关闭标签页时丢掉（不碰网页）。
     var pendingReadingRestore: ReadingHold?
+    /// 在后台打开、第一次加载时在显示着的页面下面渲染，等着到点藏起（ChatTabs.stopRenderingBehind(_:after:_:)）。
+    /// 藏起一次或显示过以后不再等：之后的到点不动它。
+    var awaitsBackgroundHide = false
     /// 上一次读到的这一页的网页媒体状态（每秒读选中的那一页，ChatTabs.mediaTick()；只用来写“变了”的日志）。
     /// 每页一份：切换标签页后第一次读到的和换上来的这一页自己上次的比，不和换走的那一页的比。
     var mediaState = "none"
