@@ -564,6 +564,48 @@ final class TabCatchUpSelectTests: XCTestCase {
         XCTAssertEqual(rig.lines(since: 0).last, "[tabs] 在后台按现在的窗口大小重新排版：排好（…ms） 【标签1】")
     }
 
+    /// 藏着、已经按现在的大小排好的标签页：后台先按另一种模式的大小排一遍，再排回现在的大小，只一次。
+    /// 没加载完成的不排。
+    func testALaidOutHiddenTabIsWarmedAtTheOtherModeSizeOnce() async throws {
+        let rig = make()
+        rig.tabs.windowIsVisible = { true }
+        rig.tabs.hiddenRelayoutDelay = 0.05
+        // 先让窗口有一个确定的大小（没放大过的窗口，容器的高度在第一次显示别的页面时才定下来）。
+        rig.grow()
+        let now = rig.containerSize
+        let other = NSSize(width: now.width + 300, height: now.height + 100)
+        rig.tabs.otherModeSize = { other }
+        var asked: [(String, () -> Void)] = []
+        rig.tabs.prepareHiddenLayout = { tab, size, done in
+            asked.append(("\(tab.id.rawValue) 显示=\(!tab.runtime.webView.isHidden) 大小=\(CatchUpRig.text(size))", done))
+        }
+        rig.t[0].runtime.onURLChange?(chat)
+        rig.tabs.select(rig.t[1])
+        rig.t[0].page.hasFinishedFirstLoad = true
+        let web = rig.t[0].runtime.webView
+        XCTAssertEqual(rig.controller.hiddenLayout(of: web), .laidOut(now, 1))
+        // 像切模式那样说一次“变完了”，开始一轮（大小没变，没有要补排版的）。
+        rig.controller.onWillChangeLayout?()
+        rig.controller.onDidChangeLayout?()
+        try await waitUntil { asked.count == 1 }
+        XCTAssertEqual(asked.map(\.0), ["1 显示=true 大小=\(CatchUpRig.text(other))"])
+        XCTAssertEqual(rig.controller.hiddenLayout(of: web), .unknown)
+        try XCTUnwrap(asked.first).1()
+        try await waitUntil { asked.count == 2 }
+        XCTAssertEqual(asked.map(\.0).last, "1 显示=true 大小=\(CatchUpRig.text(now))")
+        try XCTUnwrap(asked.last).1()
+        try await waitUntil { rig.controller.hiddenLayout(of: web) == .laidOut(now, 1) }
+        XCTAssertEqual(rig.controller.hiddenLayout(of: web), .laidOut(now, 1))
+        XCTAssertTrue(web.isHidden)
+        XCTAssertEqual(rig.lines(since: 0).last, "[tabs] 在后台先按另一种模式的大小排一遍：排好（…ms） 【标签1】")
+        rig.controller.onWillChangeLayout?()
+        rig.controller.onDidChangeLayout?()
+        try await pause(0.3)
+        XCTAssertEqual(asked.count, 2, "只排一次")
+        // 记下的排版大小就是容器现在的大小：再显示时不用补排版（见窗口那一组的测试）。
+        XCTAssertEqual(rig.controller.hiddenLayout(of: web), .laidOut(rig.containerSize, 1))
+    }
+
     /// 窗口没显示：不排。
     func testNothingIsLaidOutBehindWhileTheWindowIsNotShown() async throws {
         let rig = make()
@@ -854,6 +896,8 @@ private final class CatchUpTabs {
                         saveLastConversation: { [weak self] url in self?.saved.append(url) },
                         mediaState: { _ in "none" }, openNewChat: { _ in true })
         tabs.wire(first)
+        // 先按另一种模式的大小排一遍：这里不排（要看它的测试自己换）。
+        tabs.otherModeSize = { nil }
         t = [first, add(), add()]
         controller.onSnapshotPage = { [weak self] done in self?.snapshots.append(done) }
         controller.onPrepareLayout = { [weak self] size, done in
