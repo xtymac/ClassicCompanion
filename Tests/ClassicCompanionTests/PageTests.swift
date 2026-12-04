@@ -448,6 +448,14 @@ final class PageTests: XCTestCase {
         _ = try await js(web, "document.getElementById('size').click(); document.getElementById('f').dispatchEvent(new InputEvent('input', { bubbles: true })); 0")
         let byPage = try await js(web, height) as? Int
         XCTAssertEqual(byPage, 100)
+        // 网页收起时换掉这一层、光标回到新的一层里：也不再放大。
+        _ = try await js(web, """
+            const old = document.getElementById('box'), box = old.cloneNode(true);
+            old.replaceWith(box); document.getElementById('f').focus();
+            document.getElementById('f').dispatchEvent(new InputEvent('input', { bubbles: true })); 0
+            """)
+        let replaced = try await js(web, height) as? Int
+        XCTAssertEqual(replaced, 100)
         // 按钮消失（文字发出去了）后，再打字又自动变高。
         _ = try await js(web, "document.getElementById('size').remove(); document.getElementById('f').dispatchEvent(new InputEvent('input', { bubbles: true })); 0")
         let again = try await js(web, height) as? Int
