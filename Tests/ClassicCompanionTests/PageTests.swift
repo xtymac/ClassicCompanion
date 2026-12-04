@@ -13,12 +13,13 @@ final class PageTests: XCTestCase {
         }
     }
 
-    private func page(_ html: String, recorder: Recorder? = nil, path: String = "/") async throws -> WKWebView {
+    private func page(_ html: String, recorder: Recorder? = nil, path: String = "/",
+                      origin: String = "https://chatgpt.com") async throws -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         if let recorder { config.userContentController.add(recorder, contentWorld: .defaultClient, name: "cc") }
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 720, height: 520), configuration: config)
-        web.loadHTMLString(html, baseURL: URL(string: "https://chatgpt.com" + path))
+        web.loadHTMLString(html, baseURL: URL(string: origin + path))
         for _ in 0..<100 {
             if !web.isLoading, (try? await js(web, "document.readyState")) as? String == "complete" { return web }
             try await Task.sleep(for: .milliseconds(30))
@@ -660,6 +661,16 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(sizes, ["16px", "16px", "16px", "14px", "14px", "14px"])
         let left = try await js(web, "window.__ccRemoveCodeFont(); document.querySelectorAll('#cc-code-font').length") as? Int
         XCTAssertEqual(left, 0)
+    }
+
+    func testCodeFontRuleStaysOffTheSignInPages() async throws {
+        let web = try await page("<main><pre><code id=\"code\" style=\"font-size:13px\">x</code></pre></main>",
+                                 origin: "https://auth.openai.com")
+        _ = try await js(web, AdapterScripts.codeFontUserScript + "\n0")
+        let size = try await js(web, "getComputedStyle(document.getElementById('code')).fontSize") as? String
+        XCTAssertEqual(size, "13px")
+        let styles = try await js(web, "window.__ccRemoveCodeFont(); document.querySelectorAll('#cc-code-font').length") as? Int
+        XCTAssertEqual(styles, 0)
     }
 
     func testQuickWindowHidesChatGPTsSidebarAndNewChatButtonsOnly() async throws {

@@ -138,7 +138,8 @@ enum AdapterScripts {
     static let codeFontUserScript = """
     (() => {
       const id = 'cc-code-font';
-      if (!document.getElementById(id)) {
+      // 只在 ChatGPT 主站加；登录页（auth.openai.com）等别的页面保留自己的排版。
+      if (location.origin === 'https://chatgpt.com' && !document.getElementById(id)) {
         const style = document.createElement('style');
         style.id = id;
         style.textContent = 'main pre code, main pre .cm-content { font-size: 1rem !important; line-height: 1.5 !important; }';
