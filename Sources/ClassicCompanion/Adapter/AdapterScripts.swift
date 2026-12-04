@@ -133,6 +133,21 @@ enum AdapterScripts {
     })();
     """
 
+    /// 用户 2026-12-04：回答里代码块的字比正文小一档，看着费劲。给代码块里的代码定成和正文一样大（1rem），行高跟着放开。
+    /// 只是一条普通的后代选择器样式，不用全页 :has()（见编辑框变高那里的说明）；行内代码、代码块的标题栏和按钮不动。
+    static let codeFontUserScript = """
+    (() => {
+      const id = 'cc-code-font';
+      if (!document.getElementById(id)) {
+        const style = document.createElement('style');
+        style.id = id;
+        style.textContent = 'main pre code, main pre .cm-content { font-size: 1rem !important; line-height: 1.5 !important; }';
+        (document.head || document.documentElement).appendChild(style);
+      }
+      window.__ccRemoveCodeFont = () => document.getElementById(id)?.remove();
+    })();
+    """
+
     /// 按下官方“朗读”按钮（或菜单项）时告诉应用一声（#11）。朗读从加载到出声之间页面如果变成不可见，
     /// WebKit 会暂停还没出声的播放，网页随即取消朗读并提示 “Unable to read this response aloud”。
     /// 应用收到后在一小段时间里不把“窗口被别的窗口完全挡住”算作不可见（WebRuntime.keepVisibleWhileCovered）。
