@@ -424,6 +424,39 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(removed, [100, 100, 100])
     }
 
+    /// 用户 2026-12-04：点了网页自己的展开 / 收起按钮（底部输入框里唯一带 aria-pressed 的按钮）后，高度交给网页；
+    /// 按钮消失（文字发出去）后，下一段长文字再按 70% 自动变高。
+    func testTheComposerSizeButtonHandsTheHeightBackToThePage() async throws {
+        let web = try await page("""
+            <html><body style="margin:0"><main><form data-chatgpt-composer>
+            <button id="other" type="button">model</button>
+            <div id="box" role="presentation" style="max-height:100px;overflow-y:auto">
+            <div id="f" contenteditable="true" role="textbox" style="height:900px">x</div></div>
+            <button id="size" type="button" aria-pressed="false">Expand</button></form></main></body></html>
+            """)
+        let height = "document.getElementById('box').clientHeight"
+        _ = try await js(web, AdapterScripts.escapeUserScript + "\n0")
+        _ = try await js(web, "document.getElementById('f').focus(); 0")
+        let first = try await js(web, height) as? Int
+        let grown = try XCTUnwrap(first)
+        XCTAssertGreaterThan(grown, 300)
+        // 别的按钮不影响。
+        _ = try await js(web, "document.getElementById('other').click(); document.getElementById('f').dispatchEvent(new InputEvent('input', { bubbles: true })); 0")
+        let afterOther = try await js(web, height) as? Int
+        XCTAssertEqual(afterOther, grown)
+        // 点了展开 / 收起：回到网页自己的上限，接着打字也不再放大。
+        _ = try await js(web, "document.getElementById('size').click(); document.getElementById('f').dispatchEvent(new InputEvent('input', { bubbles: true })); 0")
+        let byPage = try await js(web, height) as? Int
+        XCTAssertEqual(byPage, 100)
+        // 按钮消失（文字发出去了）后，再打字又自动变高。
+        _ = try await js(web, "document.getElementById('size').remove(); document.getElementById('f').dispatchEvent(new InputEvent('input', { bubbles: true })); 0")
+        let again = try await js(web, height) as? Int
+        XCTAssertEqual(again, grown)
+        _ = try await js(web, "window.__ccRemoveEscape(); 0")
+        let removed = try await js(web, height) as? Int
+        XCTAssertEqual(removed, 100)
+    }
+
     /// 用户 2026-11-27：变高后编辑框上半截压在页头下面，要自己找，而且滚到编辑框顶后也滚不上去。
     /// 变高后把上边露出来；上边还被挡着时，滚到编辑框顶的滚轮交给整页。
     func testTheTallerEditBoxShowsItsTopBelowTheHeader() async throws {

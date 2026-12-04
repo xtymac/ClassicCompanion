@@ -887,8 +887,29 @@ enum AdapterScripts {
         if (!(f instanceof Element) || kind(f) !== 'composer') return;
         const box = f.closest('[role="presentation"]');
         if (!box || grown.has(box) || box.closest('[data-turn-key]')) return;
+        // 用户点过网页自己的展开 / 收起按钮：高度交给网页，直到这个按钮消失（文字发出去或删到一屏放得下）。
+        if (sizedByUser.has(box)) {
+          if (f.closest('form')?.querySelector(SIZE_BUTTON)) return;
+          sizedByUser.delete(box);
+        }
         grown.set(box, [box.style.getPropertyValue('max-height'), box.style.getPropertyPriority('max-height')]);
         box.style.setProperty('max-height', '70dvh', 'important');
+      };
+      // 用户 2026-12-04：放到 70% 之后，网页自己右上角的展开 / 收起按钮点了没反应（我们的上限盖住了网页的两种状态），
+      // 想收小收不回去。2026-12-04 Chrome 实测：底部输入框的 form 里只有这个按钮带 aria-pressed（不看文字，不分语言）；
+      // 收起时网页把这一层限制在窗口高度的 25%，展开时不限；文字少到放得下时按钮消失，这一层本身不换。
+      // 点了这个按钮就把我们的上限拿掉，网页的展开、收起照常生效；按钮消失后（新的一段文字）再按 70% 自动变高。
+      const SIZE_BUTTON = 'button[aria-pressed]';
+      const sizedByUser = new WeakSet();
+      const composerSizeButton = e => {
+        const form = e.target instanceof Element && e.target.closest(SIZE_BUTTON)?.closest('form[data-chatgpt-composer]');
+        const box = form && form.querySelector('[contenteditable="true"], textarea')?.closest('[role="presentation"]');
+        if (!box) return;
+        sizedByUser.add(box);
+        const saved = grown.get(box);
+        if (!saved) return;
+        grown.delete(box);
+        saved[0] ? box.style.setProperty('max-height', saved[0], saved[1]) : box.style.removeProperty('max-height');
       };
       // 网页换掉那一层（单行变多行）时光标还在里面、不会再报 focusin：打字时再看一次。
       // 粘贴是网页自己处理的，不报 input（用户 12-02：粘贴后要再点一下才变高）：粘贴后等它放进去再看两次。
@@ -949,7 +970,7 @@ enum AdapterScripts {
       const listeners = [
         [window, 'keydown', capture, true], [window, 'keydown', bubble, false],
         [window, 'focusin', editFocus, true], [window, 'focusout', editFocus, true],
-        [window, 'mouseover', editHover, true], [window, 'click', focusNewEdit, true],
+        [window, 'mouseover', editHover, true], [window, 'click', focusNewEdit, true], [window, 'click', composerSizeButton, true],
         [window, 'input', composerInput, true], [window, 'paste', composerInput, true],
         [window, 'compositionstart', composition, true], [window, 'compositionend', composition, true],
         [window, 'resize', resized, false], [window, 'focusin', focusMove, true], [window, 'focusout', focusMove, true],
