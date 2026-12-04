@@ -408,6 +408,7 @@ final class ChatTabs {
             windowController.addBackgroundWebView(tab.runtime.webView)
             windowController.beginNewTabCover(for: tab.page, awaitingContent: awaitsConversation(tab, url))
             tab.runtime.load(url)
+            tab.awaitsBackgroundHide = true
             stopRenderingBehind(tab, after: backgroundRenderLimit, "到时限（\(String(format: "%g", backgroundRenderLimit)) 秒）")
             watchConversation(tab)
             awaitFirstLoad(of: tab, limit: restorePreloadTabLimit) { [weak self] in self?.preloadNext() }
@@ -673,8 +674,11 @@ final class ChatTabs {
             self.windowController.pageDidFinishLoading(page, reportedColor: webView.underPageBackgroundColor)
             if let tab, self.isSelected(tab), self.windowIsKey() { self.focusInputSoon(for: tab) }
             // 在后台打开、还在下面渲染的：再渲染一会儿就藏起（见 openLink(_:from:_:) 第 2 步）。
-            if let tab, self.windowController.isRenderingBehind(webView) {
+            if let tab, tab.awaitsBackgroundHide, self.windowController.isRenderingBehind(webView) {
                 self.stopRenderingBehind(tab, after: self.backgroundRenderSettle, "加载完成后 \(String(format: "%g", self.backgroundRenderSettle)) 秒")
+            } else if let tab, self.holds(tab) || self.spare === tab, !self.isSelected(tab) {
+                // 已经藏起的（到时限藏起以后才加载完成）：藏起时那一轮后台排版因为它没加载完成跳过了它，这时再来一轮。
+                self.relayoutHiddenTabsSoon()
             }
             // 这组里的页面加载完成、还没有备用的新对话页：过一会儿建一个（见“备用的新对话页”）。
             if let tab, self.holds(tab) { self.spareMayBeNeeded() }
@@ -878,6 +882,8 @@ final class ChatTabs {
         guard holds(tab), !isSelected(tab) else { return }
         let outgoing = selected
         _ = list.select(tab.id)
+        // 显示过了：第一次加载时排着的藏起到点不再动它。
+        tab.awaitsBackgroundHide = false
         refreshTabBar()
         log(tab, "tabs", "选中")
         if playingBehind === tab { playingBehind = nil }
@@ -1169,6 +1175,7 @@ final class ChatTabs {
         }
         windowController.addBackgroundWebView(tab.runtime.webView)
         tab.runtime.newChat()
+        tab.awaitsBackgroundHide = true
         stopRenderingBehind(tab, after: backgroundRenderLimit, "到时限（\(String(format: "%g", backgroundRenderLimit)) 秒）")
         scheduleSpareExpiry(tab)
     }
@@ -1398,6 +1405,7 @@ final class ChatTabs {
         if opening == .foreground {
             select(tab)
         } else {
+            tab.awaitsBackgroundHide = true
             stopRenderingBehind(tab, after: backgroundRenderLimit, "到时限（\(String(format: "%g", backgroundRenderLimit)) 秒）")
             watchConversation(tab)
         }
@@ -1411,10 +1419,17 @@ final class ChatTabs {
     private func stopRenderingBehind(_ tab: ChatTab, after delay: TimeInterval, _ reason: String) {
         Task { [weak self, weak tab] in
             try? await Task.sleep(for: .milliseconds(Int(delay * 1000)))
+            // 只藏第一次加载时在下面渲染的那一回（awaitsBackgroundHide）：到时限和加载完成后两个到点只有先到的生效，
+            // 后到的不动它——那时它可能正为后台排版又放在下面渲染。
             guard let self, let tab, self.holds(tab) || self.spare === tab,
-                  self.playingBehind !== tab,
-                  self.windowController.stopRenderingBehind(tab.runtime.webView) else { return }
+                  tab.awaitsBackgroundHide, self.playingBehind !== tab else { return }
+            tab.awaitsBackgroundHide = false
+            guard self.windowController.stopRenderingBehind(tab.runtime.webView) else { return }
             self.log(tab, "tabs", "后台打开的页面藏起：\(reason)")
+            // 它在下面渲染的时候窗口变过大小（启动后放回的标签页还在加载就切了模式）：那一轮后台排版跳过了它
+            // （hiddenNeedsLayout：在下面渲染的不排），之后没有人再排，第一次切换过去才补排版（用户 12-04）。藏起以后再来一轮
+            // （要不要排、这时能不能排，由那一轮到点时看）。
+            self.relayoutHiddenTabsSoon()
         }
     }
 
@@ -1710,6 +1725,8 @@ final class ChatTabs {
         $0.runtime.prepareLayout(size: $1, done: $2)
     }
     private var hiddenRelayout: Task<Void, Never>?
+    /// 上一轮到点时显示着的页面正在补排版，没排成：补排版结束时再来一轮。
+    private var hiddenRelayoutOwed = false
 
     /// 过 hiddenRelayoutDelay 秒开始一轮；已经排着的一轮作废，换成这一轮。
     private func relayoutHiddenTabsSoon() {
@@ -1723,6 +1740,8 @@ final class ChatTabs {
                 tried.insert(ObjectIdentifier(tab))
                 await self.relayoutBehind(tab)
             }
+            // 显示着的页面正在补排版：这时排不了（hiddenNeedsLayout），记下来，它结束时再来一轮（tabShownAndLaidOut(_:)）。
+            if !Task.isCancelled, let self, self.windowController.isCatchingUp { self.hiddenRelayoutOwed = true }
         }
     }
 
@@ -1821,6 +1840,10 @@ final class ChatTabs {
     /// 它有留着的阅读位置（pendingReadingRestore）就在这时按规则放回或丢弃；没有就什么都不做。
     /// tab 不是选中的（不在这组里的也不会是选中的）：什么都不做，留着的继续留着。
     func tabShownAndLaidOut(_ tab: ChatTab) {
+        if hiddenRelayoutOwed {
+            hiddenRelayoutOwed = false
+            relayoutHiddenTabsSoon()
+        }
         guard isSelected(tab), let hold = tab.pendingReadingRestore else { return }
         tab.pendingReadingRestore = nil
         let verdict = hold.continuity(on: tab)
