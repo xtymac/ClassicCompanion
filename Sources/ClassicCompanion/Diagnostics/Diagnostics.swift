@@ -3,7 +3,11 @@ import Combine
 import os
 import CompanionCore
 
-/// 脱敏诊断。只记录功能状态、耗时和错误类别；不记录聊天正文、回答全文、凭证或完整 URL。
+/// 脱敏诊断。不记录聊天正文、回答全文、对话标题、对话 id、凭证或完整 URL。
+/// 记录的是功能状态、计数、耗时和错误类别，另有这些环境信息：构建、macOS 版本、快捷键、User-Agent、
+/// 界面语言和系统首选语言的代码、页面地址的主机名和路径类别（Redactor）、页头控件的 data-testid 和
+/// ChatGPT 自己的图标按钮名。报告和日志里不写别的应用的名字、bundle id 和显示器名称：前台应用只在
+/// 本机的诊断窗口和偏好设置（diag.apps）里。
 @MainActor
 final class Diagnostics: ObservableObject {
     struct Entry: Identifiable {
@@ -302,7 +306,8 @@ final class Diagnostics: ObservableObject {
         for (e, tab) in zip(experiments, experimentTabs) { lines.append("    \(e)\(reportTag(tab))") }
         lines.append("")
         lines.append("[Gate C 计数] 快捷键=\(hotKeyCount) 唤醒=\(showCount) 隐藏=\(hideCount) 激活已可见窗口=\(activateCount) 切换模式=\(modeSwitchCount) 焦点恢复成功=\(focusRestoreOK) 失败=\(focusRestoreFailed)")
-        lines.append("  前台应用分布: " + appDistribution.sorted { $0.value > $1.value }.map { "\($0.key)×\($0.value)" }.joined(separator: ", "))
+        // 报告会被贴到公开的 Issue：不写是哪些应用，只写有几个、一共几次。是哪些应用只在本机的诊断窗口里看。
+        lines.append("  前台应用: \(appDistribution.count) 个，共 \(appDistribution.values.reduce(0, +)) 次")
         lines.append("  输入框聚焦结果: " + inputFocusResults.sorted { $0.value > $1.value }.map { "\($0.key)×\($0.value)" }.joined(separator: ", "))
         lines.append("")
         lines.append("[最近日志]")

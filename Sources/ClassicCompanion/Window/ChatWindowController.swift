@@ -703,7 +703,10 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
                 guard let self, let window = self.window, window.isVisible else { return }
                 let fr = window.firstResponder
                 let inWeb = (fr as? NSView).map { $0 === self.webView || $0.isDescendant(of: self.webView) } ?? false
-                let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "nil"
+                // 只写前台是不是本应用，不写是哪个应用（日志会跟着报告贴到公开的 Issue）。
+                let front = NSWorkspace.shared.frontmostApplication.map {
+                    $0.processIdentifier == ProcessInfo.processInfo.processIdentifier ? "self" : "other"
+                } ?? "nil"
                 self.diagnostics.log("focus", "唤醒+\(Int(delay * 1000))ms appActive=\(NSApp.isActive) windowKey=\(window.isKeyWindow) firstResponderInWeb=\(inWeb) frontmost=\(front)")
             }
         }
@@ -2156,11 +2159,18 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         return screens.contains { $0.intersects(titleBar) }
     }
 
-    /// Phase 0 诊断：窗口在哪块屏幕、是否完整可见。只有屏幕名称和布尔值。
+    /// 日志里指一块屏幕用的写法：它在 NSScreen.screens 里的序号（“屏幕1”是带菜单栏的那块），没有就是“无”。
+    /// 不写显示器名称：名称会跟着报告贴到公开的 Issue。
+    static func screenOrdinal(_ screen: NSScreen?) -> String {
+        guard let screen, let index = NSScreen.screens.firstIndex(of: screen) else { return "无" }
+        return "屏幕\(index + 1)"
+    }
+
+    /// Phase 0 诊断：窗口在哪块屏幕、是否完整可见。只有屏幕序号和布尔值。
     private func logPlacement(_ event: String) {
         guard let window else { return }
         let inside = NSScreen.screens.contains { $0.visibleFrame.contains(window.frame) }
-        diagnostics.log("screen", "\(event) 屏幕数=\(NSScreen.screens.count) 所在=\(window.screen?.localizedName ?? "无") 完全可见=\(inside) 窗口显示中=\(window.isVisible)")
+        diagnostics.log("screen", "\(event) 屏幕数=\(NSScreen.screens.count) 所在=\(Self.screenOrdinal(window.screen)) 完全可见=\(inside) 窗口显示中=\(window.isVisible)")
     }
 
     /// 限制窗口在可用屏幕范围内；显示器断开后可找回。
@@ -2187,7 +2197,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         guard let window, NSEvent.pressedMouseButtons != 0, Date().timeIntervalSince(lastDragLog) > 0.2 else { return }
         lastDragLog = Date()
         let mouse = NSEvent.mouseLocation, frame = window.frame
-        diagnostics.log("drag", "鼠标相对窗口左上 x=\(Int(mouse.x - frame.minX)) y=\(Int(frame.maxY - mouse.y)) 所在=\(window.screen?.localizedName ?? "无")")
+        diagnostics.log("drag", "鼠标相对窗口左上 x=\(Int(mouse.x - frame.minX)) y=\(Int(frame.maxY - mouse.y)) 所在=\(Self.screenOrdinal(window.screen))")
     }
 
     /// 切模式的缩放动画也会走这里；拖动中按 ⌃⌘F 也会改变模式。所以只认从小窗开始的手动拖动。

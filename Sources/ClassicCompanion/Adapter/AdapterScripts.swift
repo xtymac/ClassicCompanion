@@ -67,7 +67,8 @@ enum AdapterScripts {
     }
     """
 
-    /// 页面能力探测：只返回布尔值与计数，不返回任何正文。
+    /// 页面能力探测：返回布尔值、计数、主机名、页头控件的 data-testid 和图标按钮的 aria-label（ChatGPT 自己的按钮名，
+    /// 不超过 40 字）。不返回任何正文、标题或输入框内容；带文字的控件只记 T。
     static let probe = selectors + """
     const input = pick(CAND.input);
     const active = document.activeElement;

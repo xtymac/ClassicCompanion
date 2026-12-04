@@ -168,8 +168,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         bindLanguage()
         registerHotKey()
         startMediaMonitor()
-        listenForEvidenceRequests()
         #if DEBUG
+        listenForEvidenceRequests()
         if UserDefaults.standard.bool(forKey: "debugDriver") {
             debugDriver = DebugDriver(windowController: windowController)
         }
@@ -399,7 +399,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
-    /// 本机分布式通知触发脱敏证据采集并写入报告文件（供验证时由命令行触发；只读，不控制网页）。
+    #if DEBUG
+    /// 本机分布式通知触发证据采集并写入报告文件（供验证时由命令行触发；只读，不控制网页）。
+    /// 只在开发版里有：分布式通知不认发送方，本机任何进程都能发，所以发布版不听。发布版从诊断窗口采集。
     private func listenForEvidenceRequests() {
         DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name("local.classiccompanion.collectEvidence"), object: nil, queue: .main
@@ -411,6 +413,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             }
         }
     }
+    #endif
 
     /// 对开始这一刻选中的标签页采集，每一步都对它做（ChatTabs.collectEvidence(measure:)），然后写报告文件。
     func collectEvidence(measure: Bool) async {
