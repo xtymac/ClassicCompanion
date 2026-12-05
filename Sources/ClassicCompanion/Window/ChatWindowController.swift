@@ -1777,12 +1777,16 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// 容器现在的大小（藏着的网页视图排好版时该是的大小）。
     var containerSize: NSSize { webContainer.bounds.size }
 
+    /// view 藏着、已经按现在的大小排好版、现在可以在后台排：可以先按另一种模式的大小排一遍。
+    func hiddenCanWarmUp(_ view: WKWebView) -> Bool {
+        hiddenCanLayOut(view) && catchUpReason(for: view) == nil
+    }
+
     /// 开始让藏着、已经按现在的大小排好版的 view 按 size 排一遍：改成 size、放在下面渲染，排版记作“不知道”。
     /// 返回这一次的编号；现在排不了、它本来就要补排版（那是 beginHiddenLayout(_:) 的事）：nil。
     /// 之后 continueHiddenLayout(_:pass:) 改回容器的大小，endHiddenLayout 照常结束。
     func beginHiddenWarmUp(_ view: WKWebView, size: NSSize) -> Int? {
-        guard hiddenCanLayOut(view), catchUpReason(for: view) == nil,
-              let old = hiddenWebViews[ObjectIdentifier(view)] else { return nil }
+        guard hiddenCanWarmUp(view), let old = hiddenWebViews[ObjectIdentifier(view)] else { return nil }
         NSLayoutConstraint.deactivate(old.fixed)
         hideInContainer(view, fill: [], size: size, laidOut: nil, behind: true)
         hiddenLayoutPasses += 1
