@@ -1745,8 +1745,10 @@ final class ChatTabs {
             // 显示着的页面正在补排版：这时排不了（hiddenNeedsLayout），记下来，它结束时再来一轮（tabShownAndLaidOut(_:)）。
             if !Task.isCancelled, let self, self.windowController.isCatchingUp { self.hiddenRelayoutOwed = true }
             // 都按现在的大小排好了：再让它们先按另一种模式的大小排一遍（见 ChatWindowController“先按另一种模式的大小排一遍”）。
+            var warmTried = Set<ObjectIdentifier>()
             while !Task.isCancelled, let self, self.windowIsVisible(), !self.windowController.isCatchingUp,
-                  let (tab, size) = self.nextHiddenTabToWarm() {
+                  let (tab, size) = self.nextHiddenTabToWarm(excluding: warmTried) {
+                warmTried.insert(ObjectIdentifier(tab))
                 await self.warmBehind(tab, size: size)
             }
         }
@@ -1769,15 +1771,18 @@ final class ChatTabs {
     lazy var otherModeSize: @MainActor () -> NSSize? = { [weak windowController] in windowController?.otherModeContainerSize() }
 
     /// 下一个要先按另一种模式的大小排一遍的：和后台排版同样的那些标签页（不含备用页），这次加载以来没按那个宽度排过的，
-    /// 离选中的近的先。每个只试一次（试的时候就记下那个宽度）。
-    private func nextHiddenTabToWarm() -> (ChatTab, NSSize)? {
+    /// 现在能排的（还在下面渲染的不算：它藏起时会再来一轮），离选中的近的先。每一轮每个只试一次；那个宽度真的排过才记下
+    /// （warmedWidths），没排成的下一轮再试。
+    private func nextHiddenTabToWarm(excluding tried: Set<ObjectIdentifier>) -> (ChatTab, NSSize)? {
         guard let size = otherModeSize() else { return nil }
         let width = Int(size.width.rounded())
         guard width != Int(windowController.containerSize.width.rounded()) else { return nil }
         let center = tabs.firstIndex { $0.id == list.selected } ?? 0
         let tab = tabs.enumerated()
             .filter { !isSelected($0.element) && $0.element.page.hasFinishedFirstLoad && $0.element.deferredURL == nil
-                && playingBehind !== $0.element && !$0.element.warmedWidths.contains(width) }
+                && playingBehind !== $0.element && !$0.element.warmedWidths.contains(width)
+                && !tried.contains(ObjectIdentifier($0.element))
+                && windowController.hiddenCanWarmUp($0.element.runtime.webView) }
             .sorted { (abs($0.offset - center), $0.offset) < (abs($1.offset - center), $1.offset) }
             .first?.element
         return tab.map { ($0, size) }
@@ -1798,15 +1803,21 @@ final class ChatTabs {
 
     /// 在后台让 tab 先按另一种模式的大小 size 排一遍，再排回现在的大小。阅读位置先记下，留到它再显示时放回
     /// （和后台排版一样）。中途切换过去、切模式：照原来补排版（排版记作“不知道”）。
+    /// 这一轮中途作废了（又来了一轮）也排回去：它这时是另一种模式的大小，新的一轮扫到它时它还在下面渲染、不会管它，
+    /// 不排回去的话再显示就要补排版。没排回成：再来一轮补上。
     private func warmBehind(_ tab: ChatTab, size other: NSSize) async {
-        tab.warmedWidths.insert(Int(other.width.rounded()))
         let view = tab.runtime.webView
+        guard windowController.hiddenCanWarmUp(view) else { return }
         holdBeforeCatchUp(tab)
         guard let pass = windowController.beginHiddenWarmUp(view, size: other) else { return }
         let started = clock()
         let warmed = await layOutBehind(tab, other)
+        if warmed, holds(tab) { tab.warmedWidths.insert(Int(other.width.rounded())) }
         var recorded = false
-        if !Task.isCancelled, let size = windowController.continueHiddenLayout(view, pass: pass) {
+        defer {
+            if !recorded, Task.isCancelled, holds(tab), windowController.hiddenNeedsLayout(view) { relayoutHiddenTabsSoon() }
+        }
+        if let size = windowController.continueHiddenLayout(view, pass: pass) {
             let laidOut = await layOutBehind(tab, size)
             recorded = windowController.endHiddenLayout(view, pass: pass, size: size, laidOut: laidOut,
                                                         keepsRendering: playingBehind === tab)
