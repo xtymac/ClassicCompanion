@@ -7,7 +7,7 @@ import CompanionCore
 /// 记录的是功能状态、计数、耗时和错误类别，另有这些环境信息：构建、macOS 版本、快捷键、User-Agent、
 /// 界面语言和系统首选语言的代码、页面地址的主机名和路径类别（Redactor：别的网站只有主机名，邮件、电话
 /// 这类链接只有协议名）、页头控件的 data-testid 和认得的图标按钮的固定名字。报告和日志里不写别的应用的名字、bundle id 和显示器名称：前台应用只在
-/// 本机的诊断窗口和偏好设置（diag.apps）里。
+/// 本机的诊断窗口里，只记本次运行，不存盘。
 @MainActor
 final class Diagnostics: ObservableObject {
     struct Entry: Identifiable {
@@ -181,7 +181,7 @@ final class Diagnostics: ObservableObject {
         }
     }
 
-    // Gate C：唤醒/隐藏循环计数（跨重启保存，仅含前台应用 bundle id 与计数）
+    // Gate C：唤醒/隐藏循环计数（跨重启保存，只有计数）。前台应用 bundle id 的分布只记本次运行，不存盘。
     /// 显示窗口的原因。只有 wake 与隐藏次数配对；其余两类单独计数，用于和日志对账。
     enum ShowKind: String {
         case wake = "唤醒"
@@ -208,7 +208,8 @@ final class Diagnostics: ObservableObject {
         modeSwitchCount = defaults.integer(forKey: "diag.modeSwitchCount")
         focusRestoreOK = defaults.integer(forKey: "diag.focusRestoreOK")
         focusRestoreFailed = defaults.integer(forKey: "diag.focusRestoreFailed")
-        appDistribution = defaults.dictionary(forKey: "diag.apps") as? [String: Int] ?? [:]
+        // 前台应用只记在内存里（本次运行）。以前的版本存在偏好设置里，留下的删掉。
+        defaults.removeObject(forKey: "diag.apps")
         inputFocusResults = defaults.dictionary(forKey: "diag.inputFocus") as? [String: Int] ?? [:]
     }
 
@@ -272,7 +273,6 @@ final class Diagnostics: ObservableObject {
         defaults.set(modeSwitchCount, forKey: "diag.modeSwitchCount")
         defaults.set(focusRestoreOK, forKey: "diag.focusRestoreOK")
         defaults.set(focusRestoreFailed, forKey: "diag.focusRestoreFailed")
-        defaults.set(appDistribution, forKey: "diag.apps")
         defaults.set(inputFocusResults, forKey: "diag.inputFocus")
     }
 

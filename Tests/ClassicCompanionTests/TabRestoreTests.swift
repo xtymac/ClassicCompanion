@@ -194,4 +194,59 @@ final class TabRestoreTests: XCTestCase {
         settings.openTabs = saved
         XCTAssertEqual(settings.openTabs, saved)
     }
+
+    /// “恢复上次对话”关着：对话地址和标签页（含标题）不存；关掉的那一刻把存着的删掉；再打开以后照常存。
+    func testNothingIsStoredWhileRestoreIsOff() throws {
+        let name = "TabRestoreTests-\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        let settings = AppSettings(defaults: defaults)
+        let saved = SavedTabs(tabs: [SavedTab(url: url("a"), title: "A"), SavedTab(url: url("b"), title: nil)], selected: 1)
+        func stored() -> [String] { AppSettings.conversationKeys.filter { defaults.object(forKey: $0) != nil } }
+
+        settings.openTabs = saved
+        settings.lastConversationURL = url("a")
+        XCTAssertEqual(stored(), AppSettings.conversationKeys, "开着时三个键都有")
+
+        settings.restoreLastConversation = false
+        XCTAssertEqual(stored(), [], "关掉的那一刻删掉")
+        settings.openTabs = saved
+        settings.lastConversationURL = url("a")
+        XCTAssertEqual(stored(), [], "关着时不存")
+        XCTAssertEqual(settings.openTabs, SavedTabs(tabs: [], selected: nil))
+        XCTAssertNil(settings.lastConversationURL)
+
+        settings.restoreLastConversation = true
+        settings.openTabs = saved
+        settings.lastConversationURL = url("a")
+        XCTAssertEqual(settings.openTabs, saved)
+        XCTAssertEqual(settings.lastConversationURL, url("a"))
+    }
+
+    /// 以前的版本在关着时照样记：新版本启动时（设置关着）把留下的删掉；设置开着的不动。
+    func testLeftoversFromEarlierVersionsAreRemovedAtLaunchWhenRestoreIsOff() throws {
+        for restore in [false, true] {
+            let name = "TabRestoreTests-\(UUID().uuidString)"
+            addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+            defaults.set(restore, forKey: "restoreLastConversation")
+            defaults.set("https://chatgpt.com/c/old", forKey: "lastConversationURL")
+            defaults.set([["url": "https://chatgpt.com/c/old", "title": "Old title"]], forKey: "tabs.open")
+            defaults.set(0, forKey: "tabs.openSelected")
+            _ = AppSettings(defaults: defaults)
+            let left = AppSettings.conversationKeys.filter { defaults.object(forKey: $0) != nil }
+            XCTAssertEqual(left, restore ? AppSettings.conversationKeys : [], "恢复=\(restore)")
+        }
+    }
+
+    /// 唤醒前在前台的应用只记在内存里：偏好设置里没有，以前的版本留下的在启动时删掉。
+    func testFrontAppsAreNotWrittenToPreferences() {
+        UserDefaults.standard.set(["com.example.old": 3], forKey: "diag.apps")
+        let diagnostics = Diagnostics()
+        XCTAssertNil(UserDefaults.standard.object(forKey: "diag.apps"), "留下的删掉")
+        XCTAssertEqual(diagnostics.appDistribution, [:], "不读回来")
+        diagnostics.recordShow(.wake, previousApp: "com.example.front")
+        XCTAssertEqual(diagnostics.appDistribution, ["com.example.front": 1])
+        XCTAssertNil(UserDefaults.standard.object(forKey: "diag.apps"), "不存盘")
+    }
 }
