@@ -198,8 +198,11 @@ enum AdapterScripts {
       (document.head || document.documentElement).appendChild(style);
       let composerOut = false, scroller = null, travel = 0, lastWheel = 0, lastX = -1, lastY = -1;
       const tell = type => { try { window.webkit.messageHandlers.cc.postMessage({ type }); } catch (e) {} };
+      // 显示着的那个输入框。2026-12-06 登录后的页面实测：在页面里换过对话后，前面还留着一个藏起来（display:none）的输入框，
+      // 不在对话滚动区域里；只取第一个就找不到滚动区域，停着不动永远不收。
+      const shownForm = (root = document) => [...root.querySelectorAll(COMPOSER)].find(f => f.getClientRects().length > 0) || null;
       const dockIn = sc => {
-        const form = sc.querySelector(COMPOSER);
+        const form = shownForm(sc);
         let dock = form;
         for (let el = form; el && el !== sc; el = el.parentElement) {
           if (/^(sticky|absolute|fixed)$/.test(getComputedStyle(el).position)) dock = el;
@@ -252,7 +255,7 @@ enum AdapterScripts {
       const paged = e => {
         const k = KEYS[e.key];
         if (!k || e.metaKey || e.ctrlKey || e.altKey || editable(document.activeElement)) return;
-        const sc = scroller && scroller.isConnected ? scroller : threadOf(document.querySelector(COMPOSER));
+        const sc = scroller && scroller.isConnected ? scroller : threadOf(shownForm());
         if (sc) intend(sc, (e.key === ' ' && e.shiftKey ? -1 : k) * sc.clientHeight);
       };
       // 对话滚动区域在动（拖滚动条没有滚轮、按键）也算操作：停着不动的计时从最后一次滚动重新开始。
@@ -280,7 +283,7 @@ enum AdapterScripts {
       };
       const idleTuck = () => {
         if (composerOut || document.querySelector(BUSY) || overlayOpen()) return;
-        const form = document.querySelector(COMPOSER);
+        const form = shownForm();
         if (!form || form.querySelector('img')) return;
         if (hasDraft(form)) return;
         // 在底部输入框没有挡着正文，不收（用户 12-06）。

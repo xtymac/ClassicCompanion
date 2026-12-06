@@ -988,6 +988,23 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(cleared, true, "清空了")
     }
 
+    /// 页面里换过对话后前面留着一个藏起来的输入框（不在对话滚动区域里，里面还可能有旧的字）：照样收显示着的那个。
+    func testAHiddenLeftoverComposerDoesNotStopTheTuck() async throws {
+        let recorder = Recorder()
+        let web = try await page(threadPage, recorder: recorder)
+        _ = try await js(web, """
+        window.__ccAutoHideIdleMs = 150;
+        document.body.insertAdjacentHTML('afterbegin',
+          '<div style="display:none"><form data-chatgpt-composer><div contenteditable="true"><p>old</p></div></form></div>'); 0
+        """)
+        _ = try await js(web, AdapterScripts.autoHideUserScript)
+        try await jump(web, to: 1500)
+        try await Task.sleep(for: .milliseconds(400))
+        let tucked = try await composerOut(web)
+        XCTAssertEqual(tucked, true)
+        XCTAssertEqual(barMessages(recorder), ["composerTuckIdle"])
+    }
+
     /// 窄排版（小窗）也收（用户 11-29）。
     func testTheNarrowLayoutTucksToo() async throws {
         let recorder = Recorder()
