@@ -1,5 +1,10 @@
 // 所有 ChatGPT 网页 DOM 选择器与脚本集中于此文件。
-// 脚本运行在 WKContentWorld.defaultClient（隔离世界）：与网页共享 DOM，但网页脚本无法读取或篡改这里的变量和函数。
+// 除下面两段以外，脚本都运行在 WKContentWorld.defaultClient（隔离世界）：与网页共享 DOM，但网页脚本无法读取或篡改这里的变量和函数。
+// 例外：readAloudCleanStartUserScript 和 readAloudReleaseMediaKeyUserScript 运行在 WKContentWorld.page（页面世界）。
+// 官方页面朗读用的 audio 不在文档里，只能在页面世界里换掉 HTMLMediaElement.prototype 的 play()/pause() 来接住它；
+// 网页自己的脚本看得见、也改得了这两段装的包装。它们只看、只改这个播放器（播放时机、静音），不读正文，不发请求，不往原生发消息
+// （消息桥只在隔离世界注册）。注入哪几段、在哪个世界，见 WebRuntime.enhancementScripts。
+// 另外，读浏览器标识（WebRuntime.init 里的 navigator.userAgent）没指定世界，也在页面世界里运行，只读这一个字符串。
 // 选择器均为对当前官方网页的假设，必须经 Phase 0 实测确认；无法确认时返回 "unrecognized"，由原生层禁用相应功能。
 
 enum AdapterScripts {

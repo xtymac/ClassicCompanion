@@ -122,7 +122,7 @@
 "settings.pane.general" = "通用";
 "settings.pane.shortcuts" = "快捷键";
 "settings.pane.advanced" = "高级";
-"settings.web.note" = "关闭后，“通用”中的聚焦输入框和 Esc 隐藏窗口暂停生效，小窗也不再隐藏网页自带的侧栏按钮和新建按钮。";
+"settings.web.note" = "关闭后，“通用”中的聚焦输入框和 Esc 隐藏窗口暂停生效，小窗也不再隐藏网页自带的侧栏按钮和新建按钮。关闭后仍有少量脚本运行：为诊断读取浏览器版本，调整窗口大小或切换标签页后等待网页重新绘制，以及使用“拷贝图像”和诊断窗口时。";
 "settings.web.dependencyNote" = "聚焦输入框和 Esc 隐藏窗口需要在“高级”中启用网页增强。已保存的选择不会改变。";
 "settings.web.requiredHint" = "需要在“高级”中启用网页增强。";
 "settings.assistive.purpose" = "Grammarly、Computer Use 等工具可能需要开启。";

@@ -191,6 +191,7 @@ final class ChatGPTAdapter {
 
     /// 让页面放出滚动时收起的输入框（AdapterScripts.autoHideUserScript）。标签栏不随滚动收起，不用管。
     /// 没收着、没有那段脚本时什么都不做。不等回答、不拿着适配器（关闭的标签页马上放掉）。
+    /// 不看“网页增强”开关：那段脚本只在开着时装，关着时网页里没有 __ccAutoHide，这次调用什么都不做。
     func revealBars() {
         guard !isClosed else { return }
         webView?.evaluateJavaScript("window.__ccAutoHide?.show(); 0", in: nil, in: .defaultClient) { _ in }
@@ -260,6 +261,8 @@ final class ChatGPTAdapter {
     }
 
     // MARK: - 官方 Read Aloud 证据（只读，脱敏）
+    // 下面三样不受“网页增强”开关控制：都只由用户在诊断窗口里触发（打开诊断窗口、点采集或实验按钮；命令行通知只在开发版，
+    // 见 AppDelegate.listenForEvidenceRequests()），结果只进诊断窗口和报告。页面能力探测（probe()）照旧看开关。
 
     /// 采集登录迹象、朗读入口与媒体状态。结果为脱敏 JSON 摘要（无正文）。
     func readAloudEvidence() async -> String {

@@ -172,6 +172,8 @@ final class WebRuntime: NSObject {
 
         diagnostics.dataStoreIsPersistent = config.websiteDataStore.isPersistent
         // 不设置 customUserAgent：不伪造浏览器身份。读回来时已经关闭（新标签页建好马上关了）就不写诊断。
+        // 不受“网页增强”开关控制：只读 WebKit 自己的浏览器标识（和每个请求头里发给网站的 User-Agent 一样），不读网页内容，
+        // 只进诊断报告的“User-Agent”一行。没指定世界，跑在页面世界；它不装任何东西，放到隔离世界读到的也一样。
         webView.evaluateJavaScript("navigator.userAgent") { [weak self] value, _ in
             MainActor.assumeIsolated {
                 if let self, !self.isClosed, let ua = value as? String { self.diagnostics.userAgent = ua }
@@ -205,7 +207,42 @@ final class WebRuntime: NSObject {
         })
     }
 
-    /// 根据设置注入或移除网页增强脚本（下次页面加载生效）
+    /// 网页增强开着时注入的一段脚本：在哪个世界、什么时候注入。
+    struct EnhancementScript {
+        enum World {
+            /// WKContentWorld.defaultClient（隔离世界）：和网页共享 DOM，网页自己的脚本看不到、改不了这里的变量和函数。
+            case isolated
+            /// WKContentWorld.page（页面世界）：和网页自己的脚本在同一个环境里，网页看得见、也改得了这里装的东西。
+            case page
+        }
+        let source: String
+        let injectionTime: WKUserScriptInjectionTime
+        let world: World
+
+        var contentWorld: WKContentWorld { world == .page ? .page : .defaultClient }
+    }
+
+    /// 网页增强开着时注入的脚本，按注入顺序（applyEnhancementScripts() 只注入这些）。全部只注入主框架。
+    /// 页面世界只有朗读播放器的两段（readAloudCleanStart、readAloudReleaseMediaKey）：官方页面朗读用的 audio 不在文档里，
+    /// 隔离世界找不到它；要接住页面自己对它调用的 play()、pause()，只能在页面世界里换掉 HTMLMediaElement.prototype 上的方法
+    /// （隔离世界里的 prototype 是另一份，换了页面也不用）。这两段只看、只改这个播放器：看是否暂停、是否在文档里、来源是不是
+    /// 自己记下的边下边播地址等；改的是开始播放的时机、静音，和系统暂停让不让页面看到。不读正文，不发请求；页面世界里没有
+    /// 消息桥（只在隔离世界注册，见 init），它们也不往原生发任何东西。
+    /// 改这张表里的世界时，同步 AdapterScripts.swift 文件头和 docs/review.md（EnhancementScriptWorldTests 核对）。
+    static let enhancementScripts: [EnhancementScript] = [
+        // 此脚本还负责输入法 Esc 和光标保护，不随“Esc 隐藏窗口”开关停用；是否隐藏由原生 escape 消息处理时判断。
+        EnhancementScript(source: AdapterScripts.escapeUserScript, injectionTime: .atDocumentEnd, world: .isolated),
+        EnhancementScript(source: AdapterScripts.quickHideUserScript, injectionTime: .atDocumentEnd, world: .isolated),
+        EnhancementScript(source: AdapterScripts.codeFontUserScript, injectionTime: .atDocumentEnd, world: .isolated),
+        EnhancementScript(source: AdapterScripts.readAloudStartUserScript, injectionTime: .atDocumentEnd, world: .isolated),
+        EnhancementScript(source: AdapterScripts.readAloudCleanStartUserScript, injectionTime: .atDocumentStart, world: .page),
+        EnhancementScript(source: AdapterScripts.readAloudReleaseMediaKeyUserScript, injectionTime: .atDocumentStart, world: .page),
+        EnhancementScript(source: AdapterScripts.autoHideUserScript, injectionTime: .atDocumentEnd, world: .isolated),
+    ]
+
+    /// 根据设置注入或移除网页增强脚本（下次页面加载生效）。
+    /// 开头的两次还原不看开关：关掉网页增强时正是靠它们把已加载页面上的脚本卸掉。它们只调用这些脚本自己留下的还原函数，
+    /// 没有就什么都不做；朗读播放器那两段装在页面世界，还原也在页面世界。
     func applyEnhancementScripts() {
         let ucc = webView.configuration.userContentController
         ucc.removeAllUserScripts()
@@ -213,33 +250,15 @@ final class WebRuntime: NSObject {
         webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.(); window.__ccRemoveCodeFont?.(); window.__ccRemoveAutoHide?.()", in: nil, in: .defaultClient) { _ in }
         // 后装的先还原：它包在“从头出声”的 play() 外面。
         webView.evaluateJavaScript("window[Symbol.for('cc.readAloudReleaseMediaKey')]?.(); window[Symbol.for('cc.readAloudCleanStart')]?.()", in: nil, in: .page) { _ in }
-        // 此脚本还负责输入法 Esc 和光标保护，不随“Esc 隐藏窗口”开关停用；是否隐藏由原生 escape 消息处理时判断。
         guard settings.webEnhancements else { return }
-        let script = WKUserScript(source: AdapterScripts.escapeUserScript,
-                                  injectionTime: .atDocumentEnd,
-                                  forMainFrameOnly: true,
-                                  in: .defaultClient)
-        ucc.addUserScript(script)
-        ucc.addUserScript(WKUserScript(source: AdapterScripts.quickHideUserScript, injectionTime: .atDocumentEnd,
-                                       forMainFrameOnly: true, in: .defaultClient))
-        ucc.addUserScript(WKUserScript(source: AdapterScripts.codeFontUserScript, injectionTime: .atDocumentEnd,
-                                       forMainFrameOnly: true, in: .defaultClient))
-        ucc.addUserScript(WKUserScript(source: AdapterScripts.readAloudStartUserScript, injectionTime: .atDocumentEnd,
-                                       forMainFrameOnly: true, in: .defaultClient))
-        ucc.addUserScript(WKUserScript(source: AdapterScripts.readAloudCleanStartUserScript, injectionTime: .atDocumentStart,
-                                       forMainFrameOnly: true, in: .page))
-        ucc.addUserScript(WKUserScript(source: AdapterScripts.readAloudReleaseMediaKeyUserScript, injectionTime: .atDocumentStart,
-                                       forMainFrameOnly: true, in: .page))
-        ucc.addUserScript(WKUserScript(source: AdapterScripts.autoHideUserScript, injectionTime: .atDocumentEnd,
-                                       forMainFrameOnly: true, in: .defaultClient))
+        for script in Self.enhancementScripts {
+            ucc.addUserScript(WKUserScript(source: script.source, injectionTime: script.injectionTime,
+                                           forMainFrameOnly: true, in: script.contentWorld))
+        }
         // 已加载的页面立即生效
-        webView.evaluateJavaScript(AdapterScripts.escapeUserScript, in: nil, in: .defaultClient) { _ in }
-        webView.evaluateJavaScript(AdapterScripts.quickHideUserScript, in: nil, in: .defaultClient) { _ in }
-        webView.evaluateJavaScript(AdapterScripts.codeFontUserScript, in: nil, in: .defaultClient) { _ in }
-        webView.evaluateJavaScript(AdapterScripts.readAloudStartUserScript, in: nil, in: .defaultClient) { _ in }
-        webView.evaluateJavaScript(AdapterScripts.readAloudCleanStartUserScript, in: nil, in: .page) { _ in }
-        webView.evaluateJavaScript(AdapterScripts.readAloudReleaseMediaKeyUserScript, in: nil, in: .page) { _ in }
-        webView.evaluateJavaScript(AdapterScripts.autoHideUserScript, in: nil, in: .defaultClient) { _ in }
+        for script in Self.enhancementScripts {
+            webView.evaluateJavaScript(script.source, in: nil, in: script.contentWorld) { _ in }
+        }
     }
 
     /// 朗读刚开始的这段时间（#11）：窗口被别的窗口完全挡住时，网页仍算可见，还没出声的播放不会被 WebKit 暂停。
@@ -336,6 +355,9 @@ final class WebRuntime: NSObject {
 
     /// 网页已经改成目标大小后调用，画好时回调。没有回调的情况由调用方的时限兜底。
     /// 画好时已经关闭（或运行时已经释放）：不写分段那一行，照样回调（窗口按那一次的身份核对，不会再做事）。
+    /// 不受“网页增强”开关控制：切换窗口大小、模式靠它等网页排好版。脚本只读窗口宽度和帧时间；放回阅读位置（__ccReadingHold）、
+    /// 读滚动区的数值（__ccScroll）用的是网页增强脚本装的函数，没有就跳过。开关一直关着时网页里没有它们；
+    /// 页面加载以后才关掉的，__ccReadingHold 马上卸掉，__ccScroll 留到这一页重新加载为止（只返回几个数字）。
     func prepareLayout(size: NSSize, done: @escaping @MainActor () -> Void) {
         let width = Self.cssWidth(points: size.width, zoom: webView.pageZoom)
         let started = Date()
@@ -353,7 +375,7 @@ final class WebRuntime: NSObject {
     /// 网页视图 view 画好下一帧时调用 done（网页里等两次 requestAnimationFrame，AdapterScripts.paintedScript）。
     /// 切换标签页时窗口先把换上来的放在下面、等它画好再换上来（ChatWindowController.onAwaitPaint）。
     /// 脚本出错（没有页面、网页内容进程没了）也马上调用；网页一直不画（藏着、很忙）就不调用，由窗口的时限兜底。
-    /// 不读网页内容，不写日志。
+    /// 不读网页内容，不写日志。不受“网页增强”开关控制：切换标签页靠它。
     static func awaitPaint(of view: WKWebView, _ done: @escaping @MainActor () -> Void) {
         view.callAsyncJavaScript(AdapterScripts.paintedScript, arguments: [:], in: nil, in: .defaultClient) { _ in done() }
     }
@@ -365,6 +387,8 @@ final class WebRuntime: NSObject {
     /// 网页里记下正在读的内容（AdapterScripts 里的 __ccReadingHold），返回这一次的编号：之后按编号放回
     /// （restoreReadingPosition(_:confirmingContinuation:)）或丢弃（discardReadingPosition(_:)），只动这一次记下的。
     /// 编号在这个运行时里从 1 起往上数，不重复。关闭以后不碰网页（编号照发，网页里什么都没记下）。
+    /// 记下、放回、丢弃都不看“网页增强”开关：__ccReadingHold 是网页增强脚本（escapeUserScript）装的，关着时网页里没有它，
+    /// 这几次调用什么都不做。
     @discardableResult
     func holdReadingPosition() -> Int {
         readingHolds += 1
@@ -885,9 +909,10 @@ extension WebRuntime: WKNavigationDelegate {
         ensureEscapeScript()
         onMainFrameLoaded?()
         // 无正文的渲染自检：只取数量。到点时已经关闭就不做；自检脚本返回时已经关闭也不记。
+        // 只为诊断日志，没有功能靠它：到点时网页增强关着也不做（“网页增强”关着时不自动在网页里跑只为诊断的脚本）。
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, !self.isClosed else { return }
+                guard let self, !self.isClosed, self.settings.webEnhancements else { return }
                 let size = self.webView.frame.size
                 let js = "JSON.stringify({rs: document.readyState, els: document.getElementsByTagName('*').length, vis: document.visibilityState})"
                 // 回调只弱引用运行时：网页一直忙、脚本一直不回来，也不拿着关闭了的运行时（和它的网页视图）。
