@@ -866,6 +866,65 @@ final class PageTests: XCTestCase {
                                                "composerTuck", "composerShowApp"])
     }
 
+    /// 停着不动也收（用户 12-06）；往后读就出来。输入框里有字、在生成回答、开着菜单、在底部时不收；光标在空的输入框里、鼠标停在底边不动也收。
+    func testStayingStillTucksTheComposer() async throws {
+        let recorder = Recorder()
+        let web = try await page(threadPage, recorder: recorder)
+        // 页面里一直放着的、没有显示的菜单和对话框不算开着。
+        _ = try await js(web, """
+        window.__ccAutoHideIdleMs = 150;
+        document.body.insertAdjacentHTML('beforeend', '<div role="menu" style="display:none"></div><section role="dialog" style="display:none"></section>'); 0
+        """)
+        _ = try await js(web, AdapterScripts.autoHideUserScript)
+        try await jump(web, to: 1500)
+        // 鼠标在底边以外移动不算操作。
+        for x in [300, 320, 340, 360] {
+            _ = try await js(web, "document.dispatchEvent(new MouseEvent('mousemove', { clientX: \(x), clientY: 200, bubbles: true })); 0")
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let v1 = try await composerOut(web)
+        XCTAssertEqual(v1, true, "停着，鼠标在中间动")
+        try await scroll(web, to: 1520)
+        let v2 = try await composerOut(web)
+        XCTAssertEqual(v2, false, "往后读就出来")
+        _ = try await js(web, "document.getElementById('composer').value = 'x'; 0")
+        try await Task.sleep(for: .milliseconds(400))
+        let v3 = try await composerOut(web)
+        XCTAssertEqual(v3, false, "有字")
+        _ = try await js(web, """
+        document.getElementById('composer').value = '';
+        const b = document.createElement('button'); b.id = 'stop'; b.setAttribute('data-testid', 'stop-button'); document.body.appendChild(b); 0
+        """)
+        try await Task.sleep(for: .milliseconds(400))
+        let v4 = try await composerOut(web)
+        XCTAssertEqual(v4, false, "在生成回答")
+        _ = try await js(web, """
+        document.getElementById('stop').remove();
+        const m = document.createElement('div'); m.id = 'menu'; m.setAttribute('role', 'menu'); m.textContent = 'menu'; document.body.appendChild(m); 0
+        """)
+        try await Task.sleep(for: .milliseconds(400))
+        let v4b = try await composerOut(web)
+        XCTAssertEqual(v4b, false, "开着菜单")
+        _ = try await js(web, """
+        document.getElementById('menu').remove();
+        document.getElementById('composer').focus();
+        document.dispatchEvent(new MouseEvent('mousemove', { clientX: 300, clientY: innerHeight - 20, bubbles: true })); 0
+        """)
+        try await Task.sleep(for: .milliseconds(400))
+        let v5 = try await composerOut(web)
+        XCTAssertEqual(v5, true, "光标在空的输入框里、鼠标停在底边不动")
+        _ = try await js(web, "document.dispatchEvent(new MouseEvent('mousemove', { clientX: 300, clientY: 200, bubbles: true })); 0")
+        try await Task.sleep(for: .milliseconds(400))
+        let v6 = try await composerOut(web)
+        XCTAssertEqual(v6, true, "鼠标到中间不放出来")
+        try await jump(web, to: 2560)
+        try await Task.sleep(for: .milliseconds(400))
+        let v7 = try await composerOut(web)
+        XCTAssertEqual(v7, false, "在底部不收")
+        XCTAssertEqual(barMessages(recorder), ["composerTuckIdle", "composerShowDown", "composerTuckIdle", "composerShowBottom"])
+        _ = try await js(web, "window.__ccRemoveAutoHide(); 0")
+    }
+
     /// 窄排版（小窗）也收（用户 11-29）。
     func testTheNarrowLayoutTucksToo() async throws {
         let recorder = Recorder()

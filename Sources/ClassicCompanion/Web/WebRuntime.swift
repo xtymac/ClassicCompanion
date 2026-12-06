@@ -117,7 +117,7 @@ final class WebRuntime: NSObject {
     var setMediaSuspended: @MainActor (WKWebView, Bool) -> Void = { _, _ in }
 
     /// 消息桥白名单
-    private static let allowedMessageTypes: Set<String> = Set(["escape", "readAloudStart", "composerTuck",
+    private static let allowedMessageTypes: Set<String> = Set(["escape", "readAloudStart", "composerTuck", "composerTuckIdle",
                                                                  "blurToNone", "blurToBody", "blurToField", "blurToOther"])
         .union(composerShowReasons.keys.map { "composerShow" + $0 })
     /// 滚动收起的输入框放出来的原因（页面脚本 autoHideUserScript 发的消息名的后半截），只用于日志。
@@ -1376,6 +1376,8 @@ extension WebRuntime: WKScriptMessageHandler {
         case "composerTuck":
             // 输入框收起放出都是页面自己的事，这里只写日志。
             log("page", "滚动收起输入框")
+        case "composerTuckIdle":
+            log("page", "停着不动收起输入框")
         case _ where type.hasPrefix("composerShow"):
             log("page", "输入框放出来：\(Self.composerShowReasons[String(type.dropFirst("composerShow".count))] ?? "")")
         case "blurToNone", "blurToBody", "blurToField", "blurToOther":

@@ -180,6 +180,9 @@ enum AdapterScripts {
     /// 收起、放出来都告诉应用（composerTuck、composerShow 加原因，只为日志）。对话滚动区域：里面有输入框（form[data-chatgpt-composer]）的那个滚动的元素
     /// （2026-11-28 登录后的页面实测：main 里的一个 div，输入框那一条 absolute bottom-0 在它里面）。侧栏列表这类别的滚动区域、
     /// 在输入框和编辑框里滚都不算。只用位置和方向，不读正文。可重复注入；关闭网页增强时用 __ccRemoveAutoHide 拿掉。
+    /// 停着不动也收（用户 12-06：看一段时间就自动收起；5 秒、2 秒都嫌长，改 1 秒）：1 秒没有滚轮、按键、点按（鼠标在底边以外移动不算），就收起（composerTuckIdle）。在底部不收（用户 12-06：输入框没有挡着正文就不用收）。
+    /// 这些时候不收：输入框里有字或有图（只看有没有，不读）、在生成回答、开着（看得见的）菜单或对话框、
+    /// 页面没有对话滚动区域（新对话）。放出来还是上面那几样。光标在空的输入框里、鼠标停在底边不动，也收（用户 12-06）；鼠标在底边一动就出来。
     static let autoHideUserScript = """
     (() => {
       if (window.__ccAutoHide) return;
@@ -203,14 +206,14 @@ enum AdapterScripts {
         }
         return dock;
       };
-      const tuckComposer = () => {
+      const tuckComposer = (why = '') => {
         if (composerOut) return;
         const dock = scroller && dockIn(scroller);
         if (!dock) return;
         dock.setAttribute('data-cc-dock', '');
         composerOut = true;
         document.documentElement.setAttribute('data-cc-tucked', '');
-        tell('composerTuck');
+        tell('composerTuck' + why);
       };
       const showComposer = why => {
         if (!composerOut) return;
@@ -256,11 +259,33 @@ enum AdapterScripts {
         if (e.target !== scroller) return;
         if (atBottom(scroller)) showComposer('Bottom');
       };
+      // 停着不动 IDLE 毫秒就收（测试里用 __ccAutoHideIdleMs 改短）。到点时不该收就不收，再等下一轮。
+      const IDLE = window.__ccAutoHideIdleMs || 1000;
+      const BUSY = '[data-testid="stop-button"], .result-streaming, button[aria-label="Stop streaming"], button[aria-label="Stop generating"]';
+      // 菜单、对话框只算看得见的：2026-12-06 登录后的页面实测，页面里一直放着 28 个 role=menu、1 个 role=dialog，都没有显示。
+      const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+      const overlayOpen = () => [...document.querySelectorAll(OVERLAY)].some(el => el.getClientRects().length > 0);
+      let idleTimer = 0;
+      const idleTuck = () => {
+        if (composerOut || document.querySelector(BUSY) || overlayOpen()) return;
+        const form = document.querySelector(COMPOSER);
+        if (!form || form.querySelector('img')) return;
+        const box = form.querySelector('[contenteditable="true"], textarea');
+        if (box && ((box.value ?? box.innerText) || '').trim()) return;
+        // 在底部输入框没有挡着正文，不收（用户 12-06）。
+        const sc = threadOf(form);
+        if (sc && !atBottom(sc)) tuckComposer('Idle');
+      };
+      const active = () => {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => { idleTuck(); active(); }, IDLE);
+      };
       const moved = e => {
         const still = e.clientX === lastX && e.clientY === lastY;
         lastX = e.clientX; lastY = e.clientY;
         if (still || performance.now() - lastWheel < 300) return;
-        if (e.clientY > innerHeight - 90) showComposer('Edge');
+        // 鼠标在别处移动不算操作（用户 12-06：鼠标动着也可以收）；在底边移动才放出来、重新计时。
+        if (e.clientY > innerHeight - 90) { showComposer('Edge'); active(); }
       };
       const inComposer = el => el instanceof Element && !!el.closest(COMPOSER);
       const typed = () => { if (inComposer(document.activeElement)) showComposer('Typed'); };
@@ -269,11 +294,15 @@ enum AdapterScripts {
         [document, 'wheel', wheeled, { capture: true, passive: true }], [window, 'keydown', paged, true],
         [document, 'mousemove', moved, { passive: true }],
         [window, 'keydown', typed, true],
+        [document, 'wheel', active, { capture: true, passive: true }], [window, 'keydown', active, true],
+        [window, 'pointerdown', active, true],
       ];
       for (const [t, type, fn, opt] of listeners) t.addEventListener(type, fn, opt);
+      active();
       window.__ccAutoHide = { show: () => showAll('App') };
       window.__ccRemoveAutoHide = () => {
         showAll('App');
+        clearTimeout(idleTimer);
         for (const [t, type, fn, opt] of listeners) t.removeEventListener(type, fn, opt);
         style.remove();
         document.querySelectorAll('[data-cc-dock]').forEach(el => el.removeAttribute('data-cc-dock'));
