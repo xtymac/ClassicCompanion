@@ -925,6 +925,69 @@ final class PageTests: XCTestCase {
         _ = try await js(web, "window.__ccRemoveAutoHide(); 0")
     }
 
+    /// 应用让输入框放出来（切回标签页）时重新计时：快到点时放出来，不会刚露出就又收。
+    func testTheAppShowingTheComposerRestartsTheWait() async throws {
+        let recorder = Recorder()
+        let web = try await page(threadPage, recorder: recorder)
+        _ = try await js(web, "window.__ccAutoHideIdleMs = 400; 0")
+        _ = try await js(web, AdapterScripts.autoHideUserScript)
+        try await jump(web, to: 1500)
+        // 等到收起（知道计时刚到点），再过 300 毫秒（离下一次到点 100 毫秒）放出来，200 毫秒后看。
+        let soon = try await asyncJS(web, """
+        const tucked = () => document.documentElement.hasAttribute('data-cc-tucked');
+        if (!tucked()) await new Promise(r => new MutationObserver((_, o) => { if (tucked()) { o.disconnect(); r(); } })
+          .observe(document.documentElement, { attributes: true }));
+        await new Promise(r => setTimeout(r, 300));
+        window.__ccAutoHide.show();
+        await new Promise(r => setTimeout(r, 200));
+        return tucked();
+        """) as? Bool
+        XCTAssertEqual(soon, false, "放出来 200 毫秒")
+        try await Task.sleep(for: .milliseconds(500))
+        let later = try await composerOut(web)
+        XCTAssertEqual(later, true, "放出来后停满了才收")
+    }
+
+    /// 拖滚动条（只有滚动，没有滚轮、按键）时不收，最后一次滚动之后停满了才收。
+    func testScrollingWithoutTheWheelPutsOffTheTuck() async throws {
+        let recorder = Recorder()
+        let web = try await page(threadPage, recorder: recorder)
+        _ = try await js(web, "window.__ccAutoHideIdleMs = 300; 0")
+        _ = try await js(web, AdapterScripts.autoHideUserScript)
+        for top in stride(from: 1500, to: 1000, by: -50) { try await jump(web, to: top) }
+        let moving = try await composerOut(web)
+        XCTAssertEqual(moving, false, "滚了 600 毫秒以上，还在动")
+        try await Task.sleep(for: .milliseconds(700))
+        let still = try await composerOut(web)
+        XCTAssertEqual(still, true)
+        XCTAssertEqual(barMessages(recorder), ["composerTuckIdle"])
+    }
+
+    /// 有没有草稿只看长度：空的可编辑区（<p><br></p>）收；只有空格、分成几段的草稿都不收。
+    func testADraftInTheEditorKeepsTheComposer() async throws {
+        let recorder = Recorder()
+        let web = try await page(threadPage, recorder: recorder)
+        _ = try await js(web, """
+        window.__ccAutoHideIdleMs = 150;
+        document.getElementById('composer').outerHTML = '<div id="composer" contenteditable="true"><p><br></p></div>'; 0
+        """)
+        _ = try await js(web, AdapterScripts.autoHideUserScript)
+        try await jump(web, to: 1500)
+        func after(_ html: String) async throws -> Bool? {
+            _ = try await js(web, "document.getElementById('composer').innerHTML = '\(html)'; window.__ccAutoHide.show(); 0")
+            try await Task.sleep(for: .milliseconds(400))
+            return try await composerOut(web)
+        }
+        let empty = try await after("<p><br></p>")
+        XCTAssertEqual(empty, true, "空的")
+        let spaces = try await after("<p>  </p>")
+        XCTAssertEqual(spaces, false, "只有空格")
+        let paragraphs = try await after("<p><br></p><p>second</p>")
+        XCTAssertEqual(paragraphs, false, "几段")
+        let cleared = try await after("<p><br></p>")
+        XCTAssertEqual(cleared, true, "清空了")
+    }
+
     /// 窄排版（小窗）也收（用户 11-29）。
     func testTheNarrowLayoutTucksToo() async throws {
         let recorder = Recorder()
