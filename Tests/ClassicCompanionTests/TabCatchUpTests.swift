@@ -579,6 +579,9 @@ final class TabCatchUpSelectTests: XCTestCase {
         rig.tabs.prepareHiddenLayout = { tab, size, done in
             asked.append(("\(tab.id.rawValue) 显示=\(!tab.runtime.webView.isHidden) 大小=\(CatchUpRig.text(size))", done))
         }
+        rig.tabs.prepareHiddenWarmUp = { tab, size, done in
+            asked.append(("\(tab.id.rawValue) 显示=\(!tab.runtime.webView.isHidden) 大小=\(CatchUpRig.text(size))", { done(true) }))
+        }
         rig.t[0].runtime.onURLChange?(chat)
         rig.tabs.select(rig.t[1])
         rig.t[0].page.hasFinishedFirstLoad = true

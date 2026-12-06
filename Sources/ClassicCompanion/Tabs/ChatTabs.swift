@@ -675,6 +675,7 @@ final class ChatTabs {
             if let tab, self.isSelected(tab), self.windowIsKey() { self.focusInputSoon(for: tab) }
             // 新加载的页面没按别的宽度排过。
             tab?.warmedWidths = []
+            tab?.loadedPages += 1
             // 在后台打开、还在下面渲染的：再渲染一会儿就藏起（见 openLink(_:from:_:) 第 2 步）。
             if let tab, tab.awaitsBackgroundHide, self.windowController.isRenderingBehind(webView) {
                 self.stopRenderingBehind(tab, after: self.backgroundRenderSettle, "加载完成后 \(String(format: "%g", self.backgroundRenderSettle)) 秒")
@@ -1726,6 +1727,10 @@ final class ChatTabs {
     var prepareHiddenLayout: @MainActor (ChatTab, NSSize, @escaping @MainActor () -> Void) -> Void = {
         $0.runtime.prepareLayout(size: $1, done: $2)
     }
+    /// 先按另一种模式的大小排一遍时用的：同上，回调带上网页里的脚本做完了没有（WebRuntime.prepareLayout(size:result:)）。
+    var prepareHiddenWarmUp: @MainActor (ChatTab, NSSize, @escaping @MainActor (Bool) -> Void) -> Void = {
+        $0.runtime.prepareLayout(size: $1, result: $2)
+    }
     private var hiddenRelayout: Task<Void, Never>?
     /// 上一轮到点时显示着的页面正在补排版，没排成：补排版结束时再来一轮。
     private var hiddenRelayoutOwed = false
@@ -1788,15 +1793,15 @@ final class ChatTabs {
         return tab.map { ($0, size) }
     }
 
-    /// 让 prepareHiddenLayout 按 size 排 tab，等它排好（true）或到 hiddenRelayoutLimit 秒（false）。
-    private func layOutBehind(_ tab: ChatTab, _ size: NSSize) async -> Bool {
+    /// 让 prepareHiddenWarmUp 按 size 排 tab，等它回话（排好 true；网页里的脚本没做完 false）或到 hiddenRelayoutLimit 秒（nil）。
+    private func layOutBehind(_ tab: ChatTab, _ size: NSSize) async -> Bool? {
         let limit = hiddenRelayoutLimit
         return await withCheckedContinuation { continuation in
             let once = Once()
-            prepareHiddenLayout(tab, size) { if once.take() { continuation.resume(returning: true) } }
+            prepareHiddenWarmUp(tab, size) { ok in if once.take() { continuation.resume(returning: ok) } }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(Int(limit * 1000)))
-                if once.take() { continuation.resume(returning: false) }
+                if once.take() { continuation.resume(returning: nil) }
             }
         }
     }
@@ -1804,30 +1809,32 @@ final class ChatTabs {
     /// 在后台让 tab 先按另一种模式的大小 size 排一遍，再排回现在的大小。阅读位置先记下，留到它再显示时放回
     /// （和后台排版一样）。中途切换过去、切模式：照原来补排版（排版记作“不知道”）。
     /// 这一轮中途作废了（又来了一轮）也排回去：它这时是另一种模式的大小，新的一轮扫到它时它还在下面渲染、不会管它，
-    /// 不排回去的话再显示就要补排版。没排回成：再来一轮补上。
+    /// 不排回去的话再显示就要补排版。没排回成（超过时限、脚本没做完）、它现在还能排：这一轮没作废就接着按现在的大小
+    /// 排它一次，作废了就再来一轮。另一种宽度只在脚本做完、还是同一个页面时记下。
     private func warmBehind(_ tab: ChatTab, size other: NSSize) async {
         let view = tab.runtime.webView
         guard windowController.hiddenCanWarmUp(view) else { return }
         holdBeforeCatchUp(tab)
         guard let pass = windowController.beginHiddenWarmUp(view, size: other) else { return }
         let started = clock()
+        let page = tab.loadedPages
         let warmed = await layOutBehind(tab, other)
-        if warmed, holds(tab) { tab.warmedWidths.insert(Int(other.width.rounded())) }
+        if warmed == true, holds(tab), tab.loadedPages == page { tab.warmedWidths.insert(Int(other.width.rounded())) }
         var recorded = false
-        defer {
-            if !recorded, Task.isCancelled, holds(tab), windowController.hiddenNeedsLayout(view) { relayoutHiddenTabsSoon() }
-        }
         if let size = windowController.continueHiddenLayout(view, pass: pass) {
-            let laidOut = await layOutBehind(tab, size)
+            let laidOut = await layOutBehind(tab, size) == true
             recorded = windowController.endHiddenLayout(view, pass: pass, size: size, laidOut: laidOut,
                                                         keepsRendering: playingBehind === tab)
-            if recorded { tab.warmedWidths.insert(Int(size.width.rounded())) }
+            if recorded, tab.loadedPages == page { tab.warmedWidths.insert(Int(size.width.rounded())) }
         } else {
             windowController.endHiddenLayout(view, pass: pass, size: other, laidOut: false, keepsRendering: playingBehind === tab)
         }
         guard holds(tab) else { return }
         let ms = Int(clock().timeIntervalSince(started) * 1000)
-        log(tab, "tabs", "在后台先按另一种模式的大小排一遍：\(!warmed ? "超过时限" : recorded ? "排好" : "没排回（又变了大小或已经显示）")（\(ms)ms）")
+        let outcome = warmed == nil ? "超过时限" : warmed == false ? "网页没排成" : recorded ? "排好" : "没排回"
+        log(tab, "tabs", "在后台先按另一种模式的大小排一遍：\(outcome)（\(ms)ms）")
+        guard !recorded, windowController.hiddenNeedsLayout(view) else { return }
+        if Task.isCancelled { relayoutHiddenTabsSoon() } else { await relayoutBehind(tab) }
     }
 
     /// 在后台排 tab，等它排好或到时限。
