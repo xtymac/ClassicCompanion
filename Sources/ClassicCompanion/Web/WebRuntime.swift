@@ -337,6 +337,11 @@ final class WebRuntime: NSObject {
     /// 网页已经改成目标大小后调用，画好时回调。没有回调的情况由调用方的时限兜底。
     /// 画好时已经关闭（或运行时已经释放）：不写分段那一行，照样回调（窗口按那一次的身份核对，不会再做事）。
     func prepareLayout(size: NSSize, done: @escaping @MainActor () -> Void) {
+        prepareLayout(size: size) { _ in done() }
+    }
+
+    /// 同上，回调带上网页里的脚本做完了没有（false：脚本出错——页面正在换、网页内容进程没了；或者已经关闭）。
+    func prepareLayout(size: NSSize, result done: @escaping @MainActor (Bool) -> Void) {
         let width = Self.cssWidth(points: size.width, zoom: webView.pageZoom)
         let started = Date()
         webView.callAsyncJavaScript(AdapterScripts.layoutReadyScript, arguments: ["width": width], in: nil, in: .defaultClient) { [weak self, log] result in
@@ -345,8 +350,10 @@ final class WebRuntime: NSObject {
                 let ms = { (key: String) in (steps[key] as? NSNumber)?.intValue ?? -1 }
                 log("window", "网页排版分段：共 \(Int(Date().timeIntervalSince(started) * 1000))ms 到宽度 \(ms("match"))ms "
                                 + "排版 \(ms("layout"))ms 放回 \(ms("restore"))ms 可滚动高度 \(ms("height"))")
+                done(true)
+            } else {
+                done(false)
             }
-            done()
         }
     }
 
