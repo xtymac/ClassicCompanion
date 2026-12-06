@@ -180,8 +180,8 @@ enum AdapterScripts {
     /// 收起、放出来都告诉应用（composerTuck、composerShow 加原因，只为日志）。对话滚动区域：里面有输入框（form[data-chatgpt-composer]）的那个滚动的元素
     /// （2026-11-28 登录后的页面实测：main 里的一个 div，输入框那一条 absolute bottom-0 在它里面）。侧栏列表这类别的滚动区域、
     /// 在输入框和编辑框里滚都不算。只用位置和方向，不读正文。可重复注入；关闭网页增强时用 __ccRemoveAutoHide 拿掉。
-    /// 停着不动也收（用户 12-06：看一段时间就自动收起；5 秒、2 秒都嫌长，改 1 秒）：1 秒没有滚轮、按键、点按（鼠标在底边以外移动不算），就收起（composerTuckIdle）。在底部不收（用户 12-06：输入框没有挡着正文就不用收）。
-    /// 这些时候不收：输入框里有字或有图（只看有没有，不读）、在生成回答、开着（看得见的）菜单或对话框、
+    /// 停着不动也收（用户 12-06：看一段时间就自动收起；5 秒、2 秒都嫌长，改 1 秒）：1 秒没有滚轮、按键、点按、对话滚动（鼠标在底边以外移动不算），就收起（composerTuckIdle）。在底部不收（用户 12-06：输入框没有挡着正文就不用收）。
+    /// 这些时候不收：输入框里有字或有图（只看有没有，不取出文字；只有空格也算有字）、在生成回答、开着（看得见的）菜单或对话框、
     /// 页面没有对话滚动区域（新对话）。放出来还是上面那几样。光标在空的输入框里、鼠标停在底边不动，也收（用户 12-06）；鼠标在底边一动就出来。
     static let autoHideUserScript = """
     (() => {
@@ -255,8 +255,10 @@ enum AdapterScripts {
         const sc = scroller && scroller.isConnected ? scroller : threadOf(document.querySelector(COMPOSER));
         if (sc) intend(sc, (e.key === ' ' && e.shiftKey ? -1 : k) * sc.clientHeight);
       };
+      // 对话滚动区域在动（拖滚动条没有滚轮、按键）也算操作：停着不动的计时从最后一次滚动重新开始。
       const scrolled = e => {
-        if (e.target !== scroller) return;
+        if (!(e.target instanceof Element) || threadOf(e.target) !== e.target) return;
+        active();
         if (atBottom(scroller)) showComposer('Bottom');
       };
       // 停着不动 IDLE 毫秒就收（测试里用 __ccAutoHideIdleMs 改短）。到点时不该收就不收，再等下一轮。
@@ -266,12 +268,21 @@ enum AdapterScripts {
       const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
       const overlayOpen = () => [...document.querySelectorAll(OVERLAY)].some(el => el.getClientRects().length > 0);
       let idleTimer = 0;
+      // 输入框里有没有字：只看长度，不取出文字（textarea 看 textLength，可编辑区看有没有非空的文字节点）。只有空格也算有字。
+      // 2026-12-06 登录后的页面实测：空的输入框是 <p><br></p>，没有文字节点（提示语不在里面）。
+      const hasDraft = form => {
+        for (const box of form.querySelectorAll('[contenteditable="true"], textarea')) {
+          if (box.tagName === 'TEXTAREA') { if (box.textLength > 0) return true; continue; }
+          const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) if (walker.currentNode.length > 0) return true;
+        }
+        return false;
+      };
       const idleTuck = () => {
         if (composerOut || document.querySelector(BUSY) || overlayOpen()) return;
         const form = document.querySelector(COMPOSER);
         if (!form || form.querySelector('img')) return;
-        const box = form.querySelector('[contenteditable="true"], textarea');
-        if (box && ((box.value ?? box.innerText) || '').trim()) return;
+        if (hasDraft(form)) return;
         // 在底部输入框没有挡着正文，不收（用户 12-06）。
         const sc = threadOf(form);
         if (sc && !atBottom(sc)) tuckComposer('Idle');
@@ -299,7 +310,8 @@ enum AdapterScripts {
       ];
       for (const [t, type, fn, opt] of listeners) t.addEventListener(type, fn, opt);
       active();
-      window.__ccAutoHide = { show: () => showAll('App') };
+      // 应用让它放出来（切回标签页、唤起窗口）也重新计时：不然快到点时放出来，刚露出就又收。
+      window.__ccAutoHide = { show: () => { showAll('App'); active(); } };
       window.__ccRemoveAutoHide = () => {
         showAll('App');
         clearTimeout(idleTimer);
