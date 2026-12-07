@@ -1834,7 +1834,15 @@ final class ChatTabs {
         let outcome = warmed == nil ? "超过时限" : warmed == false ? "网页没排成" : recorded ? "排好" : "没排回"
         log(tab, "tabs", "在后台先按另一种模式的大小排一遍：\(outcome)（\(ms)ms）")
         guard !recorded, windowController.hiddenNeedsLayout(view) else { return }
-        if Task.isCancelled { relayoutHiddenTabsSoon() } else { await relayoutBehind(tab) }
+        guard !Task.isCancelled else { return relayoutHiddenTabsSoon() }
+        // 接着按现在的大小排一次，照网页里脚本的实际结果记：没做完（页面正在换）、超过时限就留着“不知道”，
+        // 再显示时照常补排版，不再重试。
+        guard let (size, again) = windowController.beginHiddenLayout(view) else { return }
+        let laidOut = await layOutBehind(tab, size) == true
+        let fixed = windowController.endHiddenLayout(view, pass: again, size: size, laidOut: laidOut,
+                                                    keepsRendering: playingBehind === tab)
+        guard holds(tab) else { return }
+        log(tab, "tabs", "在后台按现在的窗口大小重新排版：\(fixed ? "排好" : "没排成")（先排一遍没排回之后）")
     }
 
     /// 在后台排 tab，等它排好或到时限。
