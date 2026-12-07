@@ -126,7 +126,7 @@ final class TabMenuTests: XCTestCase {
         let mode = try XCTUnwrap(built.file.item(at: 3))
         XCTAssertEqual(mode.title, "切换小窗 / 完整窗口")
         let head = ["新建对话 ⌘N", "新建标签页 ⌘T", "重新打开最近关闭的标签页 ⇧⌘T", describe(mode), "后退 ⌘[", "前进 ⌘]",
-                    "重新加载 ⌘R", "重启音频"]
+                    "重新加载 ⌘R", "重启音频", "朗读速度"]
         let windowMenu = ["最小化 ⌘M", "缩放", "—", "显示下一个标签页 ⌃Tab", "显示上一个标签页 ⌃⇧Tab", "—", "前置全部窗口"]
 
         XCTAssertEqual(visible(built.file), head + ["关闭窗口 ⌘W"])
