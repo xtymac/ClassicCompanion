@@ -39,6 +39,8 @@ final class BlockSpeaker: NSObject {
     private var reader = false
     private var resumeAtEnd = false
     private var paused = false
+    /// 暂停着换了语速：语音已经停下（换语速要重新交给语音），等用户点继续再从 offset 读。
+    private var stalled = false
     /// 全部内容的主要语言：太短认不出语言的段跟它走。
     private var overall: NLLanguage?
     /// 交给 AVSpeechSynthesizer、还没读完的那一段。
@@ -85,6 +87,7 @@ final class BlockSpeaker: NSObject {
         self.reader = reader
         resumeAtEnd = false
         paused = false
+        stalled = false
         overall = Self.language(of: segments.prefix(60).joined(separator: "\n"))
         readAloud(webView, "hold")
         return startSegment()
@@ -154,6 +157,7 @@ final class BlockSpeaker: NSObject {
         offset = 0
         lastLocation = 0
         paused = false
+        stalled = false
         overall = nil
     }
 
@@ -180,6 +184,8 @@ final class BlockSpeaker: NSObject {
         guard webView === from else { return }
         if paused {
             paused = false
+            // 暂停着换过语速：语音已经停下，从记下的位置用新语速接着读。
+            if stalled { stalled = false; _ = startSegment(); return }
             if systemSpeaking { system.continueSpeaking() } else { synthesizer.continueSpeaking() }
         } else {
             paused = true
@@ -200,6 +206,7 @@ final class BlockSpeaker: NSObject {
         self.index = index
         offset = 0
         paused = false
+        stalled = false
         _ = startSegment()
     }
 
@@ -224,7 +231,8 @@ final class BlockSpeaker: NSObject {
         let at = lastLocation
         halt()
         offset = at
-        paused = false
+        // 暂停着：不出声，只记下位置，用户点继续时再用新语速读。
+        if paused { stalled = true; notify(); return }
         _ = startSegment()
     }
 
@@ -232,6 +240,15 @@ final class BlockSpeaker: NSObject {
     private func readAloud(_ webView: WKWebView, _ what: String) {
         webView.evaluateJavaScript("window[Symbol.for('cc.readAloudHold')]?.('\(what)')", in: nil, in: .page) { _ in }
     }
+
+    /// 用户点了控制条的停止。只读一块代码或表格时，给它让路的官方朗读从原处继续（和读完一样）；读整条回答时不接。
+    func userStop(for webView: WKWebView) {
+        guard self.webView === webView else { return }
+        stop(resumeReadAloud: !reader || resumeAtEnd)
+    }
+
+    /// 正在读的是不是这个网页视图的内容。
+    func isReading(for webView: WKWebView) -> Bool { self.webView === webView }
 
     /// 这个网页视图关闭或留着时：正在读的是它的才停。
     func stop(ifFor webView: WKWebView) {
