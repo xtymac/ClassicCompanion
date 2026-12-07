@@ -169,6 +169,460 @@ enum AdapterScripts {
     })();
     """
 
+    /// 代码块和表格旁边的朗读按钮（用户 12-04）。官方朗读跳过代码块和表格；这里在鼠标移到回答里的代码块或表格上时，
+    /// 在它右边的外面、上下居中显示一个按钮，点一下把这一块的文字交给应用，用系统语音读出来（BlockSpeaker），再点一下停。
+    /// 这是应用里唯一把网页正文交给应用的脚本：只在用户点这个按钮或右键菜单“从这里朗读”时交，一块最多 20000 字；应用只放在内存里读完为止，
+    /// 不写日志、不存盘、不发到网络。表格读成“表头：内容”一行一句，代码读 code 里的文字。
+    /// 只加一个自己的按钮（挂在 html 下，不放进 ChatGPT 的结构里），不改网页内容；输入框和正在编辑的内容里不显示。
+    /// 整条回答的朗读（用户 12-04：长朗读找不到读到哪、不能随意跳、表格和代码被跳过）：在回答的一段正文上点右键，
+    /// 选“从这里朗读”（应用调 __ccReadFrom），从这里读到这条回答结束。脚本把回答按句子拆开（表格一行一段、代码块一段，都在原位置），
+    /// 文字一次交给应用（最多 3000 段），应用一段一段读，读到哪段用 __ccReaderState 告诉页面：页面用 CSS 高亮（不改网页结构）
+    /// 标出这一句并跟着滚动，顶部出一条控制条（上一句、暂停、下一句、语速、停止）。
+    /// 官方朗读出声时也用这一条：只有语速和暂停 / 继续（见脚本里控制条那一段的说明）。
+    /// 回答的范围：往上找 .markdown，找不到再找一轮对话的容器；用户自己的消息、输入框、侧栏不算。
+    /// 朗读状态由应用用 __ccReaderState({mode,index,count,paused,rate}) 告诉页面。可重复注入；关闭网页增强时用 __ccRemoveSpeakBlock 拿掉。
+    static let speakBlockUserScript = """
+    (() => {
+      if (window.__ccRemoveSpeakBlock) return;
+      const MAX = 20000, MAX_SEGMENTS = 3000;
+      const TEXT = 'p, li, h1, h2, h3, h4, h5, h6';
+      const ROOTS = ['.markdown', '[data-turn-key]', '[data-testid^="conversation-turn-"]', 'article'];
+      // 回答里可以直接改的文本块也是可编辑的（contenteditable），所以不按“可编辑”排除，只排除输入框（在 form 里）和编辑框（textarea）。
+      const SKIP = '.sr-only, [data-user-message-bubble], form, textarea, nav, aside';
+      // 代码块：pre，或者不在 pre 里的代码编辑器。
+      const CODE = '.cm-editor';
+      const NAME = 'cc-reading';
+      const post = (message) => {
+        const bridge = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.cc;
+        if (bridge) bridge.postMessage(message);
+        return !!bridge;
+      };
+      const btn = document.createElement('button');
+      btn.id = 'cc-speak-block';
+      btn.type = 'button';
+      btn.style.cssText = 'position:fixed;z-index:2147483000;display:none;width:30px;height:30px;border-radius:15px;border:none;'
+        + 'padding:0;margin:0;cursor:pointer;font:14px/30px system-ui,sans-serif;text-align:center;color:#fff;'
+        + 'background:rgba(60,60,67,.82);box-shadow:0 1px 4px rgba(0,0,0,.3);';
+      // 高亮的样式：优先用脚本自己建的样式表（不是页面里的元素，页面重画 head 时不会被带走）；不支持时退回 style 元素。
+      // 正在读的句子淡淡地标出来，正在读的词标得深一些。
+      const WORD = NAME + '-word';
+      const RULE = '::highlight(' + NAME + '){background-color:rgba(255,204,0,.2);}'
+        + '::highlight(' + WORD + '){background-color:rgba(255,204,0,.6);}';
+      let sheet = null, style = null;
+      try {
+        sheet = new CSSStyleSheet();
+        sheet.replaceSync(RULE);
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      } catch (e) {
+        sheet = null;
+        style = document.createElement('style');
+        style.id = 'cc-reader-style';
+        style.textContent = RULE;
+        (document.head || document.documentElement).appendChild(style);
+      }
+      const bar = document.createElement('div');
+      bar.id = 'cc-reader-bar';
+      // 控制条的样式全部直接写在元素上，不依赖样式表。
+      bar.style.cssText = 'position:fixed;z-index:2147483000;top:58px;left:50%;transform:translateX(-50%);display:none;align-items:center;'
+        + 'gap:2px;padding:4px 8px;border-radius:18px;background:rgba(60,60,67,.92);color:#fff;font:13px/1 system-ui,sans-serif;'
+        + 'box-shadow:0 1px 6px rgba(0,0,0,.35);user-select:none;-webkit-user-select:none;';
+      const BAR_BUTTON = 'all:unset;cursor:pointer;min-width:28px;height:26px;padding:0 4px;border-radius:13px;text-align:center;'
+        + 'color:#fff;font:13px/26px system-ui,sans-serif;';
+      const barButton = (parent, id, glyph, label, action) => {
+        const b = document.createElement('button');
+        b.type = 'button'; b.dataset.cc = id; b.textContent = glyph; b.setAttribute('aria-label', label);
+        b.style.cssText = BAR_BUTTON;
+        b.addEventListener('mouseenter', () => { b.style.background = 'rgba(255,255,255,.18)'; });
+        b.addEventListener('mouseleave', () => { b.style.background = b.dataset.on ? 'rgba(255,255,255,.28)' : 'none'; });
+        b.addEventListener('mousedown', (e) => e.preventDefault());
+        b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); action(); });
+        parent.appendChild(b);
+        return b;
+      };
+      // 这一条也管官方朗读（用户 12-07：应用自己的朗读和官方朗读用同一条，不要两个组件）。
+      // 应用自己在读（mode 不是 null）：上一句、暂停、下一句、第几句、语速、停止。
+      // 没在读、官方朗读在出声或被暂停着（html 的 data-cc-read-aloud，readAloudReleaseMediaKeyUserScript 设的）：
+      // 只有语速，鼠标移上去向左多出暂停 / 继续（暂停着一直展开）；官方朗读不能跳句，停止用页面自己的按钮。
+      // 语速两边都一样调：在这一条上滚滚轮一格 0.05 倍（往上滚加快，0.5 到 3 倍）；点倍数出一列常用倍数。
+      // 两边的语速各记各的（一个是系统语音，一个是音频的播放速度）。
+      const PRESETS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5], RATE_MIN = 0.5, RATE_MAX = 3, RATE_STEP = 0.05;
+      const rateText = (r) => String(Math.round(r * 100) / 100) + '\\u00D7';
+      const spoken = { label: rateText(1), value: 1 }, aloud = { label: rateText(1), value: 1 };
+      let appPaused = false, inside = false, listed = false, travel = 0;
+      const aloudState = () => document.documentElement.getAttribute('data-cc-read-aloud');
+      const official = () => !mode && aloudState() !== null;
+      const prevBtn = barButton(bar, 'prev', '\\u00AB', 'Previous sentence', () => post({ type: 'readerPrev' }));
+      const pauseBtn = barButton(bar, 'pause', '\\u275A\\u275A', 'Pause', () => post({ type: official() ? 'readAloudToggle' : 'readerPause' }));
+      pauseBtn.style.cssText = BAR_BUTTON + 'min-width:0;padding:0;width:28px;overflow:hidden;white-space:nowrap;'
+        + 'transition:width .18s cubic-bezier(.33,1,.68,1),opacity .18s;';
+      const nextBtn = barButton(bar, 'next', '\\u00BB', 'Next sentence', () => post({ type: 'readerNext' }));
+      const where = document.createElement('span');
+      where.style.cssText = 'padding:0 6px;opacity:.75;font-variant-numeric:tabular-nums;';
+      bar.appendChild(where);
+      // 倍数按钮和它下面的列表包在一起：鼠标从倍数移到列表上不算离开这一条。
+      const rateWrap = document.createElement('span');
+      rateWrap.style.cssText = 'position:relative;display:inline-flex;';
+      bar.appendChild(rateWrap);
+      // 名字里不能有 Read Aloud：readAloudStartUserScript 按那个名字认官方的朗读按钮。
+      const rateBtn = barButton(rateWrap, 'rate', rateText(1), 'Playback speed', () => { listed = !listed; drawBar(); });
+      rateBtn.style.cssText = BAR_BUTTON + 'min-width:40px;font-variant-numeric:tabular-nums;';
+      const list = document.createElement('div');
+      list.style.cssText = 'position:absolute;top:100%;left:50%;transform:translateX(-50%);padding:8px 4px 4px;display:none;';
+      const listBox = document.createElement('div');
+      listBox.style.cssText = 'display:flex;flex-direction:column;padding:4px;border-radius:12px;background:rgba(60,60,67,.96);'
+        + 'box-shadow:0 2px 10px rgba(0,0,0,.4);';
+      list.appendChild(listBox);
+      rateWrap.appendChild(list);
+      const setRate = (r) => {
+        r = Math.round(Math.min(RATE_MAX, Math.max(RATE_MIN, r)) * 20) / 20;
+        const which = official() ? aloud : spoken;
+        if (r === which.value) return;
+        which.value = r; which.label = rateText(r);   // 先自己显示，应用换好会再告诉一次
+        post({ type: which === aloud ? 'readAloudRateSet' : 'readerRateSet', rate: r });
+        drawBar();
+      };
+      const presets = PRESETS.map((r) => {
+        const b = barButton(listBox, 'preset', rateText(r), rateText(r), () => { listed = false; setRate(r); drawBar(); });
+        b.dataset.rate = String(r);
+        b.style.cssText = BAR_BUTTON + 'min-width:52px;padding:0 8px;font-variant-numeric:tabular-nums;';
+        return b;
+      });
+      const stopBtn = barButton(bar, 'stop', '\\u2715', 'Stop', () => post({ type: 'readerStop' }));
+      const drawBar = () => {
+        const state = mode ? null : aloudState();
+        const shown = !!mode || state !== null, own = !!mode;
+        if (!shown) { inside = false; listed = false; travel = 0; }
+        const paused = own ? appPaused : state === 'paused';
+        const open = own || inside || paused || listed;
+        const which = own ? spoken : aloud;
+        for (const el of [prevBtn, nextBtn, where, stopBtn]) el.style.display = own ? '' : 'none';
+        pauseBtn.textContent = paused ? '\\u25B6' : '\\u275A\\u275A';
+        pauseBtn.setAttribute('aria-label', paused ? 'Continue' : 'Pause');
+        pauseBtn.style.width = open ? '28px' : '0';
+        pauseBtn.style.opacity = open ? '1' : '0';
+        pauseBtn.style.pointerEvents = open ? 'auto' : 'none';
+        rateBtn.textContent = which.label;
+        list.style.display = listed ? 'block' : 'none';
+        for (const b of presets) {
+          const on = Number(b.dataset.rate) === which.value;
+          if (on) b.dataset.on = '1'; else delete b.dataset.on;
+          b.style.background = on ? 'rgba(255,255,255,.28)' : 'none';
+        }
+        // 应用自己在读：居中。官方朗读：右边固定、向左展开，倍数不挪地方，鼠标不会落到刚出来的暂停按钮上。
+        bar.style.left = own ? '50%' : 'auto';
+        bar.style.right = own ? 'auto' : 'calc(50% - 32px)';
+        bar.style.transform = own ? 'translateX(-50%)' : 'none';
+        bar.style.display = shown ? 'flex' : 'none';
+      };
+      bar.addEventListener('mouseenter', () => { inside = true; drawBar(); });
+      bar.addEventListener('mouseleave', () => { inside = false; listed = false; travel = 0; drawBar(); });
+      // 滚轮：攒够 24 像素算一格（触控板一次滚动会来很多小的）；按行算的滚轮一行一格。往上滚加快。
+      bar.addEventListener('wheel', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        travel += e.deltaMode === 1 ? e.deltaY * 24 : e.deltaY;
+        const steps = Math.trunc(travel / 24);
+        if (!steps) return;
+        travel -= steps * 24;
+        setRate((official() ? aloud : spoken).value - steps * RATE_STEP);
+      }, { passive: false });
+      const aloudObserver = new MutationObserver(() => drawBar());
+      aloudObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-cc-read-aloud'] });
+
+      // mode：应用正在读什么。'block' 是单独一块代码或表格，'reader' 是整条回答，null 是没在读。
+      let block = null, kind = null, mode = null, hideTimer = 0, lastWheel = 0;
+      // 整条回答拆出来的各段：{ el, range, text }，下标和交给应用的 segments 一一对应。
+      let segments = [];
+      const draw = () => {
+        const stop = mode === 'block';
+        btn.textContent = stop ? '\\u25A0' : '\\u25B6';
+        btn.setAttribute('aria-label', stop ? 'Stop speaking' : (kind === 'text' ? 'Read from here' : 'Speak this block'));
+      };
+      const usable = (el) => !!el.closest('main') && !el.closest('form, textarea');
+      const isCode = (el) => el.tagName === 'PRE' || el.matches(CODE);
+      const rootOf = (el) => {
+        for (const sel of ROOTS) { const root = el.closest(sel); if (root) return [root, sel]; }
+        return [null, ''];
+      };
+      const find = (target) => {
+        if (!(target instanceof Element)) return [null, null];
+        const el = target.closest('pre, table') || target.closest(CODE);
+        if (el) return usable(el) ? [el, 'block'] : [null, null];
+        const text = target.closest(TEXT);
+        if (text && usable(text) && !text.closest(SKIP) && rootOf(text)[0]) return [text, 'text'];
+        return [null, null];
+      };
+      // 鼠标移上去只给代码块、表格出按钮。正文每一段都出按钮太碍事、容易误点（用户 12-07）：正文改成右键菜单“从这里朗读”。
+      const hoverFind = (target) => { const [el, k] = find(target); return k === 'block' ? [el, k] : [null, null]; };
+      const place = () => {
+        const pinned = mode === 'block';
+        if (!block || !block.isConnected) {
+          if (!pinned) { btn.style.display = 'none'; return; }
+          btn.style.left = (innerWidth - 46) + 'px'; btn.style.top = (innerHeight - 150) + 'px';
+          btn.style.display = 'block';
+          return;
+        }
+        const r = block.getBoundingClientRect();
+        const visible = r.bottom > 0 && r.top < innerHeight && r.width > 0;
+        if (!visible && !pinned) { btn.style.display = 'none'; return; }
+        // 这一块比窗口宽（横向滚动）或下沿在窗口外：贴着看得见的那部分的右边、输入框上面。
+        // 读单独一块时这一块滚出窗口：停在右下角，还能点停止。
+        const size = 24;
+        btn.style.width = btn.style.height = size + 'px';
+        btn.style.lineHeight = size + 'px';
+        btn.style.fontSize = '11px';
+        let right = Math.min(r.right, innerWidth - 8);
+        for (let p = block.parentElement, n = 0; p && n < 4; p = p.parentElement, n++) {
+          if (getComputedStyle(p).overflowX !== 'visible') right = Math.min(right, p.getBoundingClientRect().right);
+        }
+        // 用户 12-07：按钮在这一块右边的外面，竖直方向对着这一块看得见的那一段居中（表格很长时跟着留在窗口里）。
+        const lo = Math.max(r.top, 70), hi = Math.min(r.bottom, innerHeight - 150);
+        let left = Math.max(2, Math.min(right + 6, innerWidth - size - 4));
+        let top = Math.max(4, Math.min((lo + hi) / 2 - size / 2, innerHeight - 150));
+        if (!visible) { left = innerWidth - 46; top = innerHeight - 150; }
+        btn.style.left = left + 'px'; btn.style.top = top + 'px';
+        btn.style.display = 'block';
+      };
+      const cellsOf = (row) => Array.from(row.cells).map(c => (c.innerText || '').replace(/\\s+/g, ' ').trim());
+      const rowText = (row, head) => cellsOf(row).map((v, i) => v ? (head && head[i] ? head[i] + ': ' : '') + v : '')
+        .filter(Boolean).join(', ');
+      const headOf = (table) => {
+        const rows = Array.from(table.rows);
+        return rows.length > 1 && rows[0].querySelector('th') ? rows[0] : null;
+      };
+      const codeOf = (pre) => pre.querySelector('code, .cm-content') || pre;
+      const textOf = (el) => {
+        if (el.tagName === 'TABLE') {
+          const head = headOf(el);
+          const names = head ? cellsOf(head) : null;
+          return Array.from(el.rows).filter(row => row !== head).map(row => rowText(row, names)).filter(Boolean).join('.\\n');
+        }
+        return (codeOf(el).innerText || '');
+      };
+      const contents = (el) => { const range = document.createRange(); range.selectNodeContents(el); return range; };
+      // 把一个范围里的文字按句子拆开，每句配上它在页面里的范围（高亮用）。不改页面。
+      const sentences = (el, range) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        const nodes = [];
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (!range.intersectsNode(n)) continue;
+          const parent = n.parentElement;
+          if (parent && parent.closest('button, .sr-only, annotation, style, script')) continue;
+          nodes.push(n);
+        }
+        const full = nodes.map(n => n.data).join('');
+        if (!/[\\p{L}\\p{N}]/u.test(full)) return [];
+        const point = (offset) => {
+          let seen = 0;
+          for (const n of nodes) {
+            if (offset <= seen + n.data.length) return [n, offset - seen];
+            seen += n.data.length;
+          }
+          const last = nodes[nodes.length - 1];
+          return [last, last.data.length];
+        };
+        const pieces = typeof Intl !== 'undefined' && Intl.Segmenter
+          ? Array.from(new Intl.Segmenter(undefined, { granularity: 'sentence' }).segment(full), s => [s.index, s.segment])
+          : [[0, full]];
+        const out = [];
+        for (const [start, piece] of pieces) {
+          // 交给应用的文字把连续的空白并成一个空格；map 记下它的每个字符在页面文字里的位置，语音读到哪个词时好标出来。
+          const lead = piece.length - piece.trimStart().length, end = piece.trimEnd().length;
+          let text = '', gap = false;
+          const map = [];
+          for (let k = lead; k < end; k++) {
+            const ch = piece[k];
+            if (/\\s/.test(ch)) { gap = true; continue; }
+            if (gap && text) { text += ' '; map.push(start + k - 1); }
+            gap = false;
+            text += ch; map.push(start + k);
+          }
+          if (!/[\\p{L}\\p{N}]/u.test(text)) continue;
+          const r = document.createRange();
+          const [a, ao] = point(start + lead), [b, bo] = point(start + end);
+          r.setStart(a, ao); r.setEnd(b, bo);
+          const word = (location, length) => {
+            if (!(location >= 0 && length > 0 && location < map.length)) return null;
+            const w = document.createRange();
+            const [c, co] = point(map[location]), [d, dn] = point(map[Math.min(location + length, map.length) - 1] + 1);
+            w.setStart(c, co); w.setEnd(d, dn);
+            return w;
+          };
+          out.push({ el, range: r, word, text: text.slice(0, 4000) });
+        }
+        return out;
+      };
+      // root 是整条回答，或者单独一块代码、一张表格（点它旁边的按钮：只读这一块，一样有高亮和控制条）。
+      const collect = (root) => {
+        const out = [];
+        const all = Array.from(root.querySelectorAll(TEXT + ', pre, tr, ' + CODE));
+        if (isCode(root)) all.unshift(root);
+        for (const el of all) {
+          if (out.length >= MAX_SEGMENTS) break;
+          const tag = el.tagName;
+          if (tag !== 'PRE' && el.closest('pre')) continue;
+          if (tag !== 'TR' && el.closest('table')) continue;
+          if (!isCode(el) && el.closest(CODE)) continue;
+          if (el.closest(SKIP) || !el.getClientRects().length) continue;
+          if (isCode(el)) {
+            const text = (codeOf(el).innerText || '').trim().slice(0, MAX);
+            if (text) out.push({ el, range: contents(codeOf(el)), text });
+          } else if (tag === 'TR') {
+            const table = el.closest('table'), head = table && headOf(table);
+            if (el === head) continue;
+            const text = rowText(el, head ? cellsOf(head) : null);
+            if (text) out.push({ el, range: contents(el), text: text.slice(0, 4000) });
+          } else {
+            const range = contents(el);
+            if (tag === 'LI') {
+              // 列表项里再套着段落、子列表、代码、表格：那些各自成段，这里只读它们前面的那几个字。
+              const inner = el.querySelector(':scope > p, :scope > ul, :scope > ol, :scope > pre, :scope > table, :scope > div');
+              if (inner) range.setEndBefore(inner);
+            }
+            out.push(...sentences(el, range));
+          }
+        }
+        return out.slice(0, MAX_SEGMENTS);
+      };
+      const marks = typeof Highlight !== 'undefined' && CSS.highlights ? new Highlight() : null;
+      const wordMarks = marks ? new Highlight() : null;
+      const unmark = () => { if (marks) { marks.clear(); wordMarks.clear(); CSS.highlights.delete(NAME); CSS.highlights.delete(WORD); } };
+      let markedAt = -1;
+      const indexOf = (el) => segments.findIndex(s => s.el.isConnected && (s.el === el || el.contains(s.el)));
+      const highlight = (i) => {
+        if (!marks) return;
+        const range = segments[i] && segments[i].range;
+        // 一直用同一个高亮对象，换句子时清空再放新的：直接换一个新对象的话 WebKit 不重画，
+        // 读过的句子会一直黄着（用户 12-06 的截图；单独的网页视图里复现过）。
+        if (i !== markedAt) wordMarks.clear();
+        markedAt = i;
+        marks.clear();
+        if (!range || !range.startContainer.isConnected) return;
+        marks.add(range);
+        if (CSS.highlights.get(NAME) !== marks) CSS.highlights.set(NAME, marks);
+        // 跟着读到的地方滚动；用户刚自己滚过（4 秒内）就不抢。
+        if (Date.now() - lastWheel < 4000) return;
+        const r = range.getBoundingClientRect();
+        if (!r.height || (r.top >= 70 && r.bottom <= innerHeight - 140)) return;
+        const anchor = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+        if (anchor) anchor.scrollIntoView({ block: r.height > innerHeight * 0.6 ? 'start' : 'center', behavior: 'smooth' });
+      };
+      const state = (s) => {
+        mode = s && (s.mode === 'block' || s.mode === 'reader') ? s.mode : null;
+        if (mode === 'reader') highlight(s.index);
+        else unmark();
+        if (mode !== 'reader') segments = [];
+        if (s && s.rate) { spoken.label = String(s.rate).slice(0, 8); spoken.value = parseFloat(s.rate) || spoken.value; }
+        appPaused = !!(s && s.paused);
+        where.textContent = mode && s.count > 1 ? (s.index + 1) + '/' + s.count : '';
+        drawBar();
+        draw(); place();
+      };
+      // 应用告诉页面语音读到这一段的哪个词（位置按交给应用的文字算）。表格行、代码块没有逐词的位置，只标整段。
+      const wordAt = (i, location, length) => {
+        if (!marks || mode !== 'reader' || i !== markedAt) return;
+        const seg = segments[i], range = seg && seg.word && seg.range.startContainer.isConnected ? seg.word(location, length) : null;
+        wordMarks.clear();
+        if (!range) return;
+        wordMarks.add(range);
+        if (CSS.highlights.get(WORD) !== wordMarks) CSS.highlights.set(WORD, wordMarks);
+      };
+      let pointerX = -1, pointerY = -1, scrollFrame = 0;
+      const onMove = (e) => {
+        if (e.isTrusted !== false || e.clientX || e.clientY) { pointerX = e.clientX; pointerY = e.clientY; }
+        if (e.target === btn) { clearTimeout(hideTimer); return; }
+        const [el, k] = hoverFind(e.target);
+        clearTimeout(hideTimer);
+        if (el) { if (mode !== 'block') { block = el; kind = k; draw(); } place(); return; }
+        if (mode !== 'block') hideTimer = setTimeout(() => { block = null; place(); }, 400);
+      };
+      const onClick = (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (mode === 'block') { post({ type: 'speakBlockStop' }); return; }
+        if (!block || !block.isConnected) return;
+        start(block, kind);
+      };
+      // 从这一块开始读。返回有没有交给应用。
+      const start = (block, kind) => {
+        if (mode === 'reader') {
+          // 正在读这条回答：点哪一段旁边的按钮就跳到那一段。
+          const i = indexOf(block);
+          if (i >= 0) return post({ type: 'readerJump', index: i });
+        }
+        // 代码块、表格：只读这一块（表格一行一段），读完就停。正文：从这一段起读完这条回答。
+        const [root, sel] = kind === 'block' ? [block, 'block'] : rootOf(block);
+        if (!root) return false;
+        let found = [];
+        try { found = collect(root); } catch (error) { post({ type: 'readerError' }); return false; }
+        if (!found.length) { post({ type: 'readerEmpty' }); return false; }
+        segments = found;
+        const i = kind === 'block' ? 0 : Math.max(indexOf(block), 0);
+        if (!post({ type: 'readerStart', segments: found.map(s => s.text), index: i, root: sel })) { segments = []; return false; }
+        return true;
+      };
+      // 右键菜单“从这里朗读”：应用把点的位置（视口坐标）交过来。正文：从这一段读到回答结束；代码块、表格：只读这一块。
+      const readFrom = (x, y) => {
+        const [el, k] = find(document.elementFromPoint(x, y));
+        return !!el && mode !== 'block' && start(el, k);
+      };
+      // 滚动时鼠标没有动，但鼠标底下换了内容：按鼠标现在的位置重新找一遍，按钮跟着换（用户 12-06：按钮不跟手）。
+      const onScroll = () => {
+        if (scrollFrame) return;
+        scrollFrame = setTimeout(() => {
+          scrollFrame = 0;
+          if (mode !== 'block' && pointerX >= 0) {
+            const under = document.elementFromPoint(pointerX, pointerY);
+            if (under !== btn) {
+              const [el, k] = hoverFind(under);
+              clearTimeout(hideTimer);
+              if (el) { block = el; kind = k; draw(); } else block = null;
+            }
+          }
+          place();
+        }, 30);
+      };
+      const onWheel = (e) => { if (!bar.contains(e.target)) lastWheel = Date.now(); };
+      draw();
+      btn.addEventListener('click', onClick);
+      btn.addEventListener('mousedown', (e) => e.preventDefault());
+      document.addEventListener('mousemove', onMove, true);
+      document.addEventListener('scroll', onScroll, true);
+      document.addEventListener('wheel', onWheel, { capture: true, passive: true });
+      window.addEventListener('resize', onScroll);
+      document.documentElement.appendChild(btn);
+      document.documentElement.appendChild(bar);
+      window.__ccReaderState = state;
+      window.__ccReaderWord = wordAt;
+      window.__ccReadFrom = readFrom;
+      // 应用把官方朗读现在的速度告诉这一条（'1.5×', 1.5）。
+      window.__ccReadAloudSpeed = (shown, r) => {
+        aloud.label = String(shown).slice(0, 8);
+        if (r >= RATE_MIN && r <= RATE_MAX) aloud.value = r;
+        drawBar();
+      };
+      drawBar();
+      window.__ccSpeakBlockState = (on) => state({ mode: on ? 'block' : null, index: 0, count: 1 });
+      window.__ccRemoveSpeakBlock = () => {
+        document.removeEventListener('mousemove', onMove, true);
+        document.removeEventListener('scroll', onScroll, true);
+        document.removeEventListener('wheel', onWheel, { capture: true });
+        window.removeEventListener('resize', onScroll);
+        clearTimeout(hideTimer);
+        unmark();
+        btn.remove(); bar.remove();
+        if (style) style.remove();
+        if (sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet);
+        delete window.__ccReaderState;
+        delete window.__ccReaderWord;
+        delete window.__ccReadFrom;
+        delete window.__ccReadAloudSpeed;
+        aloudObserver.disconnect();
+        clearTimeout(scrollFrame);
+        delete window.__ccSpeakBlockState;
+        delete window.__ccRemoveSpeakBlock;
+      };
+    })();
+    """
+
     /// 滚动时收起输入框，阅读空间更大。完整窗口和小窗都收（用户 11-29：小窗也要）。
     /// 标签栏不动（用户 11-29 选的：只收输入框。疑似原因、没有证实：标签栏滑走时网页区域一帧一帧变高，网页跟不上，贴在底部的输入框跟着抖）。
     /// 方向（用户 11-29，这台 Mac 开着自然滚动）：
@@ -360,6 +814,9 @@ enum AdapterScripts {
     /// 2. 用播放键暂停的朗读可以再按一次继续。官方页面把 pause 事件当成“停止”，会清空这个 audio，之后无法继续。
     ///    不是页面自己调用 pause() 引起的暂停（播放键、控制中心）不让页面看到，也不静音：朗读停在原处，本应用仍是
     ///    “正在播放”，再按播放键由系统继续播放。
+    /// 3. 给代码块、表格的朗读让路（用户 12-04，见 speakBlockUserScript）：应用调 window[Symbol.for('cc.readAloudHold')]：
+    ///    'hold' 把正在播的朗读暂停（和播放键暂停一样，页面看不到）；'resume' 让它从原处继续；'drop' 只忘掉、不继续。
+    ///    暂停期间页面自己停止或换了内容：忘掉，'resume' 什么都不做。
     /// 只管朗读用的播放器：它是不在文档里的 audio。文档里的 audio（普通播放器）和 video 一律不碰，它们的 pause 事件照常送达。
     /// 页面调用过几次 pause() 就放行几个 pause 事件（按次数记，不靠 play 事件清除：play() 之后马上 pause() 时，
     /// 先排队的 play 事件会在 pause 事件之前到）。只动自己静音过的 audio，页面自己设的静音不碰。
@@ -371,7 +828,8 @@ enum AdapterScripts {
       if (window[KEY]) return;
       const proto = HTMLMediaElement.prototype, play = proto.play, pause = proto.pause;
       const seen = new WeakSet(), ours = new WeakSet(), byPage = new WeakMap();
-      let on = true;
+      const HOLD = Symbol.for('cc.readAloudHold');
+      let on = true, current = null, held = null;
       const mute = (el) => {
         if (el.muted) return;
         ours.add(el);
@@ -397,15 +855,40 @@ enum AdapterScripts {
       const watch = (el) => {
         if (seen.has(el)) return;
         seen.add(el);
+        // 朗读的状态记在 html 的一个属性上：控制条（speakBlockUserScript，在另一个环境里）看它来显示、收起。
+        // 登记在 paused 前面：播放键的暂停在那里被拦下，后面的监听收不到。
+        // 暂停：页面自己停止的算结束；播放键、小控制条的暂停（页面不知道，还能继续）记成 paused。
+        el.addEventListener('playing', (e) => { if (on && !e.target.isConnected) sounding('playing'); }, true);
+        el.addEventListener('pause', (e) => {
+          if (e.target !== last) return;
+          sounding(e.target.ended || (byPage.get(e.target) || 0) > 0 ? null : 'paused');
+        }, true);
+        for (const name of ['ended', 'emptied']) el.addEventListener(name, (e) => { if (e.target === last) sounding(null); }, true);
         el.addEventListener('pause', paused, true);
         el.addEventListener('ended', (e) => { if (on && !e.target.isConnected) mute(e.target); });
         el.addEventListener('play', (e) => { unmute(e.target); }, true);
-        el.addEventListener('emptied', (e) => { byPage.delete(e.target); }, true);
+        el.addEventListener('emptied', (e) => { byPage.delete(e.target); if (held === e.target) held = null; }, true);
+        el.addEventListener('ratechange', (e) => { if (on && rate !== 1 && !e.target.isConnected) applyRate(e.target); }, true);
+      };
+      const RATE = Symbol.for('cc.readAloudRate');
+      const TOGGLE = Symbol.for('cc.readAloudToggle');
+      const sounding = (state) => {
+        try {
+          if (state) document.documentElement.setAttribute('data-cc-read-aloud', state);
+          else document.documentElement.removeAttribute('data-cc-read-aloud');
+        } catch (e) {}
+      };
+      let rate = 1, last = null;
+      const applyRate = (el) => {
+        try {
+          if (el.defaultPlaybackRate !== rate) el.defaultPlaybackRate = rate;
+          if (el.playbackRate !== rate) el.playbackRate = rate;
+        } catch (e) {}
       };
       const wrappedPlay = function () {
         try {
           if (on && this instanceof HTMLAudioElement) {
-            if (!this.isConnected) watch(this);
+            if (!this.isConnected) { watch(this); current = this; last = this; if (rate !== 1) applyRate(this); }
             unmute(this);
           }
         } catch (e) {}
@@ -414,16 +897,54 @@ enum AdapterScripts {
       const wrappedPause = function () {
         try {
           if (on && this instanceof HTMLAudioElement && seen.has(this) && !this.isConnected) {
+            if (held === this) held = null;         // 让路期间页面自己停止：之后不继续
             if (!this.paused) byPage.set(this, (byPage.get(this) || 0) + 1);
-            else if (!this.ended) mute(this);       // 已被播放键暂停，页面这时才停止：现在让出
+            else if (!this.ended) {                 // 已被播放键暂停，页面这时才停止：现在让出
+              mute(this);
+              if (this === last) sounding(null);
+            }
           }
         } catch (e) {}
         return Reflect.apply(pause, this, arguments);
       };
       proto.play = wrappedPlay;
       proto.pause = wrappedPause;
+      window[HOLD] = (what) => {
+        if (what === 'hold') {
+          if (held) return true;
+          if (!on || !current || current.isConnected || current.paused || current.ended) return false;
+          held = current;
+          Reflect.apply(pause, held, []);
+          return true;
+        }
+        const el = held;
+        held = null;
+        if (what !== 'resume' || !on || !el || !el.paused || el.ended) return false;
+        Reflect.apply(wrappedPlay, el, []).catch(() => {});
+        return true;
+      };
+      // 小控制条的暂停 / 继续：和播放键一样，页面看不到这次暂停，朗读停在原处，可以继续。
+      window[TOGGLE] = () => {
+        if (!on || !last || last.isConnected || last.ended) return false;
+        if (last.paused) Reflect.apply(wrappedPlay, last, []).catch(() => {});
+        else Reflect.apply(pause, last, []);
+        return true;
+      };
+      window[RATE] = (r) => {
+        if (!(r >= 0.5 && r <= 3)) return false;
+        rate = r;
+        if (on && last && !last.isConnected) applyRate(last);
+        return true;
+      };
       window[KEY] = () => {
         on = false;
+        if (last && rate !== 1) { rate = 1; applyRate(last); }
+        last = null;
+        delete window[RATE];
+        delete window[TOGGLE];
+        sounding(null);
+        held = null;
+        delete window[HOLD];
         if (proto.play === wrappedPlay) proto.play = play;
         if (proto.pause === wrappedPause) proto.pause = pause;
         delete window[KEY];

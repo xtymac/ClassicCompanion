@@ -21,6 +21,8 @@
 "menu.forward" = "進む";
 "menu.reload" = "再読み込み";
 "menu.restartAudio" = "オーディオを再起動";
+"menu.readFromHere" = "ここから読み上げる";
+"menu.readAloudSpeed" = "読み上げの速度";
 "menu.closeWindow" = "ウインドウを閉じる";
 "menu.edit" = "編集";
 "menu.undo" = "取り消す";

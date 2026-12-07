@@ -1,0 +1,383 @@
+import AppKit
+import AVFoundation
+import NaturalLanguage
+import WebKit
+
+/// 应用自己的朗读（用户 12-04）：官方朗读跳过代码块和表格，这里用系统语音读用户点的那一块，或者从用户点的地方起读完整条回答
+/// （页面脚本 AdapterScripts.speakBlockUserScript 交来的文字）。全应用同时只读一处；文字只放在内存里，读完或停下就丢，
+/// 不写日志、不存盘。语音（用户 12-04：系统里选了 Siri 语音，这里却没用上）：
+/// - 文字的主要语言就是系统语言、或者认不出语言：用“系统语音”（NSSpeechSynthesizer 不指定语音），也就是用户在
+///   “系统设置 → 辅助功能 → 朗读内容”里选的那个。Siri 语音只有这条路能用上：它们不在应用能列出、能指定的语音里（12-04 实测）。
+/// - 别的语言：系统语音读不了（实测英语的系统语音读中文几乎不出声），在应用能指定的已安装语音里挑音质最高的。
+///   用户给那种语言选的如果是 Siri 语音，这里用不上。
+@MainActor
+final class BlockSpeaker: NSObject {
+    static let shared = BlockSpeaker()
+
+    /// 语速档位（用户 12-04：系统语音读表格偏慢）。控制条上的按钮按这个顺序轮换，选的档位记在偏好里。
+    nonisolated static let rateRange: ClosedRange<Double> = 0.5...3
+    private static let rateKey = "speechRate"
+
+    private let synthesizer = AVSpeechSynthesizer()
+    /// 系统语音（不指定语音）。
+    private let system = NSSpeechSynthesizer()
+    /// 系统语音原本的语速（每分钟词数），档位在它上面乘。
+    private let systemBaseRate: Float
+    /// 系统语音正在读（或者暂停在）这个应用交给它的一段。
+    private var systemSpeaking = false
+    /// 正在读的内容来自哪个网页视图：读到哪一段、读完或停下都告诉它。
+    private weak var webView: WKWebView?
+    /// 要读的各段，一次只交一段给语音：这样才知道读到哪一段，也才能随时跳到别的段。
+    private var segments: [String] = []
+    private var index = 0
+    /// 当前这一段从第几个字符读起（UTF-16）。平时是 0；换语速时从刚读到的词接着读，不回到这一段开头（用户 12-06）。
+    private var offset = 0
+    /// 当前这一段里语音最近报出的词的位置（UTF-16，按整段算）。
+    private var lastLocation = 0
+    /// 读的是整条回答（用户 12-04 选的“路线二”：应用自己读，表格和代码在原位置读出来，读到哪句高亮哪句）；
+    /// 否则是单独一块代码或表格。区别只在读完以后：单独一块读完，让路的官方朗读接着读；整条回答读完不接。
+    private var reader = false
+    private var resumeAtEnd = false
+    private var paused = false
+    /// 全部内容的主要语言：太短认不出语言的段跟它走。
+    private var overall: NLLanguage?
+    /// 交给 AVSpeechSynthesizer、还没读完的那一段。
+    private var active: ObjectIdentifier?
+    private(set) var rate: Double
+    /// 音量（0 到 1）。只有测试改它：静音地走一遍“一段读完接下一段”。
+    var volume: Float = 1
+
+    private override init() {
+        let saved = UserDefaults.standard.double(forKey: Self.rateKey)
+        rate = Self.rateRange.contains(saved) ? (saved * 20).rounded() / 20 : 1
+        systemBaseRate = system.rate > 0 ? system.rate : 180
+        super.init()
+        synthesizer.delegate = self
+        system.delegate = self
+    }
+
+    /// 读单独一块（代码块或表格）。返回用的语音的名字（写日志用，不含正文）。
+    @discardableResult
+    func speak(_ text: String, for webView: WKWebView) -> String {
+        begin(Self.parts(of: text), at: 0, reader: false, for: webView)
+    }
+
+    /// 从第 index 段开始读整条回答。返回用的语音的名字（写日志用，不含正文）。
+    @discardableResult
+    /// resumeAtEnd：读完以后让路的官方朗读要不要接着读（只读一块代码或表格：接着读；读整条回答：不接）。
+    func read(_ segments: [String], from index: Int, for webView: WKWebView, resumeAtEnd: Bool = false) -> String {
+        let segments = segments.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        defer { self.resumeAtEnd = resumeAtEnd }
+        return begin(segments, at: index, reader: true, for: webView)
+    }
+
+    private func begin(_ segments: [String], at index: Int, reader: Bool, for webView: WKWebView) -> String {
+        // 正在读别的：停下它。同一个网页视图的话，给它让路的官方朗读接着让路。
+        if self.webView === webView { halt() } else { stop(resumeReadAloud: true) }
+        guard !segments.isEmpty else {
+            if self.webView === webView { stop(resumeReadAloud: true) }
+            return "没有可读的文字"
+        }
+        self.webView = webView
+        self.segments = segments
+        self.index = min(max(index, 0), segments.count - 1)
+        offset = 0
+        self.reader = reader
+        resumeAtEnd = false
+        paused = false
+        overall = Self.language(of: segments.prefix(60).joined(separator: "\n"))
+        readAloud(webView, "hold")
+        return startSegment()
+    }
+
+    /// 把当前这一段交给语音；交不出去（空的、语音没有开始）就试下一段，全都不行就算读完。
+    private func startSegment() -> String {
+        while index < segments.count {
+            let whole = segments[index]
+            if offset >= whole.utf16.count { offset = 0 }
+            let text = offset > 0 ? String(whole[String.Index(utf16Offset: offset, in: whole)...]) : whole
+            guard !text.isEmpty else { index += 1; offset = 0; continue }
+            lastLocation = offset
+            let language = Self.speechLanguage(of: whole, overall: overall)
+            if Self.usesSystemVoice(for: language, preferred: Locale.preferredLanguages) {
+                system.rate = systemBaseRate * Float(rate)
+                system.volume = volume
+                guard system.startSpeaking(text) else { index += 1; offset = 0; continue }
+                systemSpeaking = true
+                notify()
+                return "系统语音（\(language?.rawValue ?? "认不出语言")）"
+            }
+            let voice = language.flatMap(Self.voice(for:))
+            let utterance = AVSpeechUtterance(string: text)
+            utterance.voice = voice
+            utterance.rate = Self.utteranceRate(rate)
+            utterance.volume = volume
+            active = ObjectIdentifier(utterance)
+            synthesizer.speak(utterance)
+            notify()
+            return voice.map { "\($0.name)（\($0.language)）" } ?? "系统默认语音"
+        }
+        finishAll()
+        return "语音没有开始"
+    }
+
+    /// 让两个语音都停下，别的状态不动。
+    private func halt() {
+        active = nil
+        if synthesizer.isSpeaking || synthesizer.isPaused { synthesizer.stopSpeaking(at: .immediate) }
+        if systemSpeaking {
+            systemSpeaking = false
+            system.stopSpeaking()
+        }
+    }
+
+    /// 停下。resumeReadAloud：给它让路的官方朗读要不要从原处继续（用户点停止：继续；用户另开了官方朗读、
+    /// 标签页关闭或留着：不继续，只让页面脚本忘掉）。
+    func stop(resumeReadAloud: Bool = false) {
+        stop(readAloud: resumeReadAloud ? "resume" : "drop")
+    }
+
+    private func stop(readAloud what: String) {
+        let from = webView
+        halt()
+        clear()
+        if let from {
+            notify(from)
+            readAloud(from, what)
+        }
+    }
+
+    private func clear() {
+        webView = nil
+        segments = []
+        index = 0
+        offset = 0
+        lastLocation = 0
+        paused = false
+        overall = nil
+    }
+
+    /// 全部读完：单独一块读完，让路的官方朗读接着读；整条回答读完不接（用户自己选了由应用来读）。
+    private func finishAll() {
+        let from = webView, wasReader = reader && !resumeAtEnd
+        halt()
+        clear()
+        if let from {
+            notify(from)
+            readAloud(from, wasReader ? "drop" : "resume")
+        }
+    }
+
+    private func advance() {
+        index += 1
+        offset = 0
+        if index < segments.count { _ = startSegment() } else { finishAll() }
+    }
+
+    // MARK: 控制条
+
+    func togglePause(for from: WKWebView) {
+        guard webView === from else { return }
+        if paused {
+            paused = false
+            if systemSpeaking { system.continueSpeaking() } else { synthesizer.continueSpeaking() }
+        } else {
+            paused = true
+            if systemSpeaking { system.pauseSpeaking(at: .immediateBoundary) } else { synthesizer.pauseSpeaking(at: .immediate) }
+        }
+        notify()
+    }
+
+    /// 跳到第 index 段从头读。
+    func jump(to index: Int, for from: WKWebView) {
+        guard webView === from else { return }
+        jump(to: index)
+    }
+
+    private func jump(to index: Int) {
+        guard webView != nil, segments.indices.contains(index) else { return }
+        halt()
+        self.index = index
+        offset = 0
+        paused = false
+        _ = startSegment()
+    }
+
+    func next(for from: WKWebView) {
+        guard webView === from else { return }
+        if index + 1 < segments.count { jump(to: index + 1) } else { finishAll() }
+    }
+
+    func previous(for from: WKWebView) {
+        guard webView === from else { return }
+        jump(to: max(index - 1, 0))
+    }
+
+    /// 换语速（控制条上滚轮或点常用倍数；0.5 到 3 倍，按 0.05 取整）。
+    func setRate(_ new: Double, for from: WKWebView) {
+        let new = (new * 20).rounded() / 20
+        guard Self.rateRange.contains(new), new != rate else { notify(from); return }
+        rate = new
+        UserDefaults.standard.set(rate, forKey: Self.rateKey)
+        guard webView === from else { notify(from); return }
+        // 正在读的这一段：从刚读到的词起用新语速接着读。
+        let at = lastLocation
+        halt()
+        offset = at
+        paused = false
+        _ = startSegment()
+    }
+
+    /// 让官方朗读让路、继续或忘掉（页面自己的环境里的 readAloudReleaseMediaKeyUserScript）。没有在播的朗读时什么都不发生。
+    private func readAloud(_ webView: WKWebView, _ what: String) {
+        webView.evaluateJavaScript("window[Symbol.for('cc.readAloudHold')]?.('\(what)')", in: nil, in: .page) { _ in }
+    }
+
+    /// 这个网页视图关闭或留着时：正在读的是它的才停。
+    func stop(ifFor webView: WKWebView) {
+        if self.webView === webView { stop() }
+    }
+
+    /// 告诉页面脚本现在的状态（在读什么、第几段、暂停没有、语速），它据此画按钮、控制条和高亮。
+    private func notify(_ target: WKWebView? = nil) {
+        guard let target = target ?? webView else { return }
+        let mode = webView == nil ? "null" : (reader ? "'reader'" : "'block'")
+        let state = "{mode:\(mode),index:\(index),count:\(segments.count),paused:\(paused),rate:'\(Self.rateLabel(rate))'}"
+        target.evaluateJavaScript("window.__ccReaderState?.(\(state))", in: nil, in: .defaultClient) { _ in }
+    }
+
+    private func finished(_ utterance: ObjectIdentifier) {
+        guard utterance == active else { return }
+        active = nil
+        advance()
+    }
+
+    /// 语音读到当前这一段的哪个词（位置按 UTF-16 算，和页面脚本里字符串的下标一致）：告诉页面标出来。只在读整条回答时。
+    private func spoke(location: Int, length: Int) {
+        let location = offset + location
+        lastLocation = location
+        guard reader, !paused, let webView else { return }
+        webView.evaluateJavaScript("window.__ccReaderWord?.(\(index),\(location),\(length))", in: nil, in: .defaultClient) { _ in }
+    }
+
+    private func word(of utterance: ObjectIdentifier, location: Int, length: Int) {
+        if utterance == active { spoke(location: location, length: length) }
+    }
+
+    private func systemWord(location: Int, length: Int) {
+        if systemSpeaking { spoke(location: location, length: length) }
+    }
+
+    private func systemFinished() {
+        guard systemSpeaking else { return }
+        systemSpeaking = false
+        advance()
+    }
+
+    /// 控制条上显示的语速："1×"、"1.25×"。
+    nonisolated static func rateLabel(_ rate: Double) -> String {
+        String(format: "%g×", rate)
+    }
+
+    /// 档位对应的 AVSpeechUtterance 语速（它的 0.5 是正常语速，1 是最快，不是倍数；按听感取的近似值）。
+    nonisolated static func utteranceRate(_ rate: Double) -> Float {
+        let normal = Double(AVSpeechUtteranceDefaultSpeechRate)
+        let value = rate <= 1 ? normal * rate : normal + (rate - 1) * 0.13
+        return Float(min(max(value, Double(AVSpeechUtteranceMinimumSpeechRate)), Double(AVSpeechUtteranceMaximumSpeechRate)))
+    }
+
+    /// 这一段用哪种语言的语音读。夹着汉字或假名的段一律用中文或日文语音（用户 12-06：“Medical Associations（医学协会）：对医疗网站…”
+    /// 被认成英语，英语语音把中文整个跳过了；中文、日文语音能读夹在里面的英文，反过来不行）。
+    /// 别的段：够长（30 字起）就自己认，认不出或太短跟全文走。
+    nonisolated static func speechLanguage(of text: String, overall: NLLanguage?) -> NLLanguage? {
+        let scalars = text.unicodeScalars
+        if scalars.contains(where: { (0x3040...0x30FF).contains($0.value) }) { return .japanese }
+        if scalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }) {
+            let east: [NLLanguage] = [.simplifiedChinese, .traditionalChinese, .japanese]
+            if let overall, east.contains(overall) { return overall }
+            if let own = language(of: text), east.contains(own) { return own }
+            return .simplifiedChinese
+        }
+        return (text.count >= 30 ? language(of: text) : nil) ?? overall
+    }
+
+    /// 文字的主要语言；认不出是 nil。
+    nonisolated static func language(of text: String) -> NLLanguage? {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(String(text.prefix(2000)))
+        return recognizer.dominantLanguage
+    }
+
+    /// 用不用系统语音：认不出语言，或者语言就是系统的第一语言（"en" 对 "en-JP"，"zh-Hans" 对 "zh-Hans-JP"）。
+    nonisolated static func usesSystemVoice(for language: NLLanguage?, preferred: [String]) -> Bool {
+        guard let language else { return true }
+        guard let first = preferred.first else { return false }
+        return first == language.rawValue || first.hasPrefix(language.rawValue + "-")
+    }
+
+    /// 按行拆开，凑成不超过 400 字的段：一段太长时开始出声慢。
+    nonisolated static func parts(of text: String) -> [String] {
+        var parts: [String] = [], current = ""
+        for line in text.split(whereSeparator: \.isNewline) {
+            let line = line.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            if !current.isEmpty, current.count + line.count > 400 {
+                parts.append(current)
+                current = ""
+            }
+            current += (current.isEmpty ? "" : "\n") + line
+        }
+        if !current.isEmpty { parts.append(current) }
+        return parts
+    }
+
+    /// 这种语言对应的、应用能指定的已安装语音里音质最高的。同音质时优先常用地区（zh-CN、zh-TW、en-US、ja-JP）。
+    nonisolated static func voice(for language: NLLanguage) -> AVSpeechSynthesisVoice? {
+        let prefixes: [String]
+        switch language {
+        case .simplifiedChinese: prefixes = ["zh-CN", "zh-TW", "zh-HK"]
+        case .traditionalChinese: prefixes = ["zh-TW", "zh-HK", "zh-CN"]
+        case .english: prefixes = ["en-US", "en-"]
+        case .japanese: prefixes = ["ja-"]
+        default: prefixes = [language.rawValue + "-", language.rawValue]
+        }
+        let voices = AVSpeechSynthesisVoice.speechVoices()
+        for prefix in prefixes {
+            let matching = voices.filter { $0.language.hasPrefix(prefix) }
+            if let best = matching.max(by: { $0.quality.rawValue < $1.quality.rawValue }) {
+                // 同音质里有系统给这个语言的默认语音就用它（基础版里各语言有好几个新奇语音）。
+                if let preferred = AVSpeechSynthesisVoice(language: best.language), preferred.quality.rawValue >= best.quality.rawValue {
+                    return preferred
+                }
+                return best
+            }
+        }
+        return nil
+    }
+}
+
+extension BlockSpeaker: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor in self.finished(id) }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange,
+                                       utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance), location = characterRange.location, length = characterRange.length
+        Task { @MainActor in self.word(of: id, location: location, length: length) }
+    }
+}
+
+extension BlockSpeaker: NSSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ sender: NSSpeechSynthesizer, didFinishSpeaking finishedSpeaking: Bool) {
+        // 被停下（跳段、换语速、停止）不算读完，只有自己读完才接下一段。
+        guard finishedSpeaking else { return }
+        Task { @MainActor in self.systemFinished() }
+    }
+
+    nonisolated func speechSynthesizer(_ sender: NSSpeechSynthesizer, willSpeakWord characterRange: NSRange, of string: String) {
+        let location = characterRange.location, length = characterRange.length
+        Task { @MainActor in self.systemWord(location: location, length: length) }
+    }
+}

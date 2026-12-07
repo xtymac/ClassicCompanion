@@ -116,8 +116,22 @@ final class WebRuntime: NSObject {
     /// （init 里接上）；只有测试换它：测试里核对调用了没有。
     var setMediaSuspended: @MainActor (WKWebView, Bool) -> Void = { _, _ in }
 
+    /// 消息带的东西对不对：应用自己的朗读带参数（这一块的文字；整条回答的各段、从第几段读、回答是怎么认出来的；跳到第几段），
+    /// 两种朗读的速度各带一个倍数；别的消息只有类型。
+    private static func hasAllowedShape(_ type: String, _ body: [String: Any]) -> Bool {
+        if body.count == 1 { return true }
+        switch type {
+        case "speakBlock": return body.count == 2 && body["text"] is String
+        case "readerStart": return body.count == 4 && body["segments"] is [String] && body["index"] is Int && body["root"] is String
+        case "readerJump": return body.count == 2 && body["index"] is Int
+        case "readAloudRateSet", "readerRateSet": return body.count == 2 && body["rate"] is Double
+        default: return false
+        }
+    }
+
     /// 消息桥白名单
-    private static let allowedMessageTypes: Set<String> = Set(["escape", "readAloudStart", "composerTuck",
+    private static let allowedMessageTypes: Set<String> = Set(["escape", "readAloudStart", "readAloudRateSet", "readAloudToggle", "composerTuck", "speakBlock", "speakBlockStop",
+        "readerStart", "readerJump", "readerPause", "readerNext", "readerPrev", "readerRateSet", "readerStop", "readerEmpty", "readerError",
                                                                  "blurToNone", "blurToBody", "blurToField", "blurToOther"])
         .union(composerShowReasons.keys.map { "composerShow" + $0 })
     /// 滚动收起的输入框放出来的原因（页面脚本 autoHideUserScript 发的消息名的后半截），只用于日志。
@@ -210,7 +224,7 @@ final class WebRuntime: NSObject {
         let ucc = webView.configuration.userContentController
         ucc.removeAllUserScripts()
         // Remove the installed listener too when enhancements are disabled.
-        webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.(); window.__ccRemoveCodeFont?.(); window.__ccRemoveAutoHide?.()", in: nil, in: .defaultClient) { _ in }
+        webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.(); window.__ccRemoveCodeFont?.(); window.__ccRemoveAutoHide?.(); window.__ccRemoveSpeakBlock?.()", in: nil, in: .defaultClient) { _ in }
         // 后装的先还原：它包在“从头出声”的 play() 外面。
         webView.evaluateJavaScript("window[Symbol.for('cc.readAloudReleaseMediaKey')]?.(); window[Symbol.for('cc.readAloudCleanStart')]?.()", in: nil, in: .page) { _ in }
         // 此脚本还负责输入法 Esc 和光标保护，不随“Esc 隐藏窗口”开关停用；是否隐藏由原生 escape 消息处理时判断。
@@ -232,6 +246,8 @@ final class WebRuntime: NSObject {
                                        forMainFrameOnly: true, in: .page))
         ucc.addUserScript(WKUserScript(source: AdapterScripts.autoHideUserScript, injectionTime: .atDocumentEnd,
                                        forMainFrameOnly: true, in: .defaultClient))
+        ucc.addUserScript(WKUserScript(source: AdapterScripts.speakBlockUserScript, injectionTime: .atDocumentEnd,
+                                       forMainFrameOnly: true, in: .defaultClient))
         // 已加载的页面立即生效
         webView.evaluateJavaScript(AdapterScripts.escapeUserScript, in: nil, in: .defaultClient) { _ in }
         webView.evaluateJavaScript(AdapterScripts.quickHideUserScript, in: nil, in: .defaultClient) { _ in }
@@ -240,6 +256,9 @@ final class WebRuntime: NSObject {
         webView.evaluateJavaScript(AdapterScripts.readAloudCleanStartUserScript, in: nil, in: .page) { _ in }
         webView.evaluateJavaScript(AdapterScripts.readAloudReleaseMediaKeyUserScript, in: nil, in: .page) { _ in }
         webView.evaluateJavaScript(AdapterScripts.autoHideUserScript, in: nil, in: .defaultClient) { _ in }
+        webView.evaluateJavaScript(AdapterScripts.speakBlockUserScript, in: nil, in: .defaultClient) { _ in }
+        // 控制条在 speakBlockUserScript 里：装好以后再把官方朗读的速度告诉它。
+        applyReadAloudRate()
     }
 
     /// 朗读刚开始的这段时间（#11）：窗口被别的窗口完全挡住时，网页仍算可见，还没出声的播放不会被 WebKit 暂停。
@@ -251,6 +270,34 @@ final class WebRuntime: NSObject {
     private(set) var keepVisibleUntil: Date?
     /// 窗口问：webView 这一页还要保持可见多少秒。不在保持可见的时间里是 nil。运行时在这里登记自己（不持有）。
     private static let runtimes = NSMapTable<WKWebView, WebRuntime>.weakToWeakObjects()
+
+    /// 官方朗读的播放速度（用户 12-07；文件菜单里选）。存在本机设置里，所有标签页共用。
+    static let readAloudRates: [Double] = [1, 1.25, 1.5, 1.75, 2]
+    static let readAloudRateRange: ClosedRange<Double> = 0.5...3
+    /// 0.05 倍一格。
+    static func readAloudRateRounded(_ rate: Double) -> Double { (rate * 20).rounded() / 20 }
+    static var readAloudRate: Double {
+        get {
+            let saved = UserDefaults.standard.double(forKey: "readAloudRate")
+            return readAloudRateRange.contains(saved) ? readAloudRateRounded(saved) : 1
+        }
+        set {
+            guard readAloudRateRange.contains(newValue) else { return }
+            UserDefaults.standard.set(readAloudRateRounded(newValue), forKey: "readAloudRate")
+            for case let runtime as WebRuntime in runtimes.objectEnumerator()?.allObjects ?? [] { runtime.applyReadAloudRate() }
+        }
+    }
+
+    static func readAloudRateTitle(_ rate: Double) -> String {
+        (rate == rate.rounded() ? String(Int(rate)) : String(readAloudRateRounded(rate))) + "×"
+    }
+
+    /// 把现在的朗读速度告诉这一页的脚本（页面每次加载完也告诉一次）。
+    func applyReadAloudRate() {
+        guard settings.webEnhancements else { return }
+        webView.evaluateJavaScript("window.__ccReadAloudSpeed?.('\(Self.readAloudRateTitle(Self.readAloudRate))', \(Self.readAloudRate))", in: nil, in: .defaultClient) { _ in }
+        webView.evaluateJavaScript("window[Symbol.for('cc.readAloudRate')]?.(\(Self.readAloudRate))", in: nil, in: .page) { _ in }
+    }
     static func keepVisibleRemaining(for webView: WKWebView) -> TimeInterval? {
         guard let until = runtimes.object(forKey: webView)?.keepVisibleUntil else { return nil }
         let left = until.timeIntervalSinceNow
@@ -647,6 +694,7 @@ final class WebRuntime: NSObject {
     func park() {
         guard !isClosed, !isParked else { return }
         isParked = true
+        BlockSpeaker.shared.stop(ifFor: webView)
         let popups = popupWindows
         popups.forEach {
             tearDownPopup($0)
@@ -707,6 +755,7 @@ final class WebRuntime: NSObject {
     func close() {
         guard !isClosed else { return }
         isClosed = true
+        BlockSpeaker.shared.stop(ifFor: webView)
         let hadRetry = retryTimer != nil
         retryTimer?.cancel()
         retryTimer = nil
@@ -885,6 +934,7 @@ extension WebRuntime: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        applyReadAloudRate()
         guard !isClosed else { return }
         log("nav", "加载完成 \(Redactor.describe(webView.url))")
         guard webView === self.webView else { return }
@@ -1360,9 +1410,9 @@ extension WebRuntime: WKScriptMessageHandler {
               message.frameInfo.securityOrigin.protocol == "https",
               message.frameInfo.securityOrigin.host == "chatgpt.com",
               let body = message.body as? [String: Any],
-              body.count == 1,
               let type = body["type"] as? String,
-              Self.allowedMessageTypes.contains(type) else {
+              Self.allowedMessageTypes.contains(type),
+              Self.hasAllowedShape(type, body) else {
             log("bridge", "已拒绝不符合约束的消息")
             return
         }
@@ -1370,9 +1420,45 @@ extension WebRuntime: WKScriptMessageHandler {
         case "escape":
             guard settings.webEnhancements, settings.escapeHidesWindow else { return }
             onEscapeRequest?()
+        case "readAloudToggle":
+            // 用户点了页面上控制条的暂停 / 继续：交给页面环境里的脚本去停、去接着播。
+            guard settings.webEnhancements else { return }
+            webView.evaluateJavaScript("window[Symbol.for('cc.readAloudToggle')]?.()", in: nil, in: .page) { _ in }
+        case "readAloudRateSet":
+            // 用户在页面上的控制条里换了官方朗读速度（滚轮或点常用倍数）：所有标签页一起换。
+            guard settings.webEnhancements, let rate = body["rate"] as? Double else { return }
+            Self.readAloudRate = rate
+            log("media", "朗读速度：\(Self.readAloudRateTitle(Self.readAloudRate))")
         case "readAloudStart":
             guard settings.webEnhancements else { return }
+            BlockSpeaker.shared.stop()
             keepVisibleWhileCovered()
+        case "speakBlock":
+            // 用户点了代码块或表格旁边的朗读按钮：这一块的文字只交给系统语音，不写日志（只写字数和语音）。
+            guard settings.webEnhancements, !isParked, !isClosed, let text = body["text"] as? String else { return }
+            let voice = BlockSpeaker.shared.speak(text, for: webView)
+            log("speech", "朗读代码块或表格：\(text.count) 字，\(voice)")
+        case "speakBlockStop":
+            BlockSpeaker.shared.stop(resumeReadAloud: true)
+        case "readerStart":
+            // 用户点了回答里一段正文旁边的按钮：从这一段起读完这条回答。文字只交给系统语音，不写日志（只写段数和语音）。
+            guard settings.webEnhancements, !isParked, !isClosed,
+                  let segments = body["segments"] as? [String], let index = body["index"] as? Int, let root = body["root"] as? String,
+                  segments.count <= 3000 else { return }
+            let voice = BlockSpeaker.shared.read(segments, from: index, for: webView, resumeAtEnd: root == "block")
+            log("speech", "朗读回答：\(segments.count) 段，从第 \(index + 1) 段，范围 \(root.prefix(40))，\(voice)")
+        case "readerJump":
+            if let index = body["index"] as? Int { BlockSpeaker.shared.jump(to: index, for: webView) }
+        case "readerPause": BlockSpeaker.shared.togglePause(for: webView)
+        case "readerNext": BlockSpeaker.shared.next(for: webView)
+        case "readerPrev": BlockSpeaker.shared.previous(for: webView)
+        case "readerRateSet":
+            guard let rate = body["rate"] as? Double else { return }
+            BlockSpeaker.shared.setRate(rate, for: webView)
+            log("speech", "朗读语速：\(BlockSpeaker.rateLabel(BlockSpeaker.shared.rate))")
+        case "readerStop": BlockSpeaker.shared.stop(ifFor: webView)
+        case "readerEmpty": log("speech", "朗读回答：这条回答里没有拆出可读的段")
+        case "readerError": log("speech", "朗读回答：拆段时出错")
         case "composerTuck":
             // 输入框收起放出都是页面自己的事，这里只写日志。
             log("page", "滚动收起输入框")
