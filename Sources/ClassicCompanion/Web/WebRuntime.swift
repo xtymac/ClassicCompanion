@@ -224,9 +224,17 @@ final class WebRuntime: NSObject {
         let ucc = webView.configuration.userContentController
         ucc.removeAllUserScripts()
         // Remove the installed listener too when enhancements are disabled.
-        webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.(); window.__ccRemoveCodeFont?.(); window.__ccRemoveAutoHide?.(); window.__ccRemoveSpeakBlock?.()", in: nil, in: .defaultClient) { _ in }
-        // 后装的先还原：它包在“从头出声”的 play() 外面。
-        webView.evaluateJavaScript("window[Symbol.for('cc.readAloudReleaseMediaKey')]?.(); window[Symbol.for('cc.readAloudCleanStart')]?.()", in: nil, in: .page) { _ in }
+        webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.(); window.__ccRemoveCodeFont?.(); window.__ccRemoveAutoHide?.()", in: nil, in: .defaultClient) { _ in }
+        // 朗读的几个脚本只在关闭网页增强时拿掉：它们记着正在读什么、正在播的是哪个播放器、让路的是哪个，
+        // 开着的时候重装（比如换了“Esc 隐藏窗口”）会把这些丢掉——控制条和高亮没了、调过的速度退回 1 倍。
+        // 开着时下面再执行一遍是空操作（脚本自己认得已经装过）。
+        if !settings.webEnhancements {
+            // 控制条要拿掉了：这一页应用自己的朗读一起停，不然没有地方暂停、停止。
+            BlockSpeaker.shared.stop(ifFor: webView)
+            webView.evaluateJavaScript("window.__ccRemoveSpeakBlock?.()", in: nil, in: .defaultClient) { _ in }
+            // 后装的先还原：它包在“从头出声”的 play() 外面。
+            webView.evaluateJavaScript("window[Symbol.for('cc.readAloudReleaseMediaKey')]?.(); window[Symbol.for('cc.readAloudCleanStart')]?.()", in: nil, in: .page) { _ in }
+        }
         // 此脚本还负责输入法 Esc 和光标保护，不随“Esc 隐藏窗口”开关停用；是否隐藏由原生 escape 消息处理时判断。
         guard settings.webEnhancements else { return }
         let script = WKUserScript(source: AdapterScripts.escapeUserScript,
@@ -1456,7 +1464,7 @@ extension WebRuntime: WKScriptMessageHandler {
             guard let rate = body["rate"] as? Double else { return }
             BlockSpeaker.shared.setRate(rate, for: webView)
             log("speech", "朗读语速：\(BlockSpeaker.rateLabel(BlockSpeaker.shared.rate))")
-        case "readerStop": BlockSpeaker.shared.stop(ifFor: webView)
+        case "readerStop": BlockSpeaker.shared.userStop(for: webView)
         case "readerEmpty": log("speech", "朗读回答：这条回答里没有拆出可读的段")
         case "readerError": log("speech", "朗读回答：拆段时出错")
         case "composerTuck":

@@ -936,8 +936,19 @@ enum AdapterScripts {
         if (on && last && !last.isConnected) applyRate(last);
         return true;
       };
+      // 脚本被拿掉时正在播的朗读：播放器留个记号，脚本再装上时接回来（关了又开网页增强，这段朗读还在播，
+      // 不接回来的话控制条不出现、调过的速度也设不上，要等它下一次 play()）。
+      const LAST = Symbol.for('cc.readAloudLast');
+      const prior = window[LAST];
+      delete window[LAST];
+      if (prior instanceof HTMLAudioElement && !prior.isConnected && !prior.ended && !prior.paused) {
+        watch(prior);
+        current = prior; last = prior;
+        sounding('playing');
+      }
       window[KEY] = () => {
         on = false;
+        if (last && !last.isConnected && !last.ended && !last.paused) window[LAST] = last;
         if (last && rate !== 1) { rate = 1; applyRate(last); }
         last = null;
         delete window[RATE];

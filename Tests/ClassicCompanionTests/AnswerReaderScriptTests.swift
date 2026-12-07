@@ -266,4 +266,52 @@ final class AnswerReaderScriptTests: XCTestCase {
         }
         XCTAssertEqual(Array(seen.suffix(4)), ["reader:1:false", "reader:1:true", "reader:3:false", "null:0:false"])
     }
+
+    private func blank() async throws -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 300, height: 200), configuration: config)
+        web.loadHTMLString("<html><body></body></html>", baseURL: nil)
+        for _ in 0..<100 where web.isLoading { try await Task.sleep(for: .milliseconds(30)) }
+        return web
+    }
+
+    /// 暂停着换语速：不出声、还是暂停，停在这一段；点继续才用新语速接着读。
+    func testRateChangeWhilePausedStaysPaused() async throws {
+        let web = try await blank()
+        _ = try await js(web, "window.seen = []; window.__ccReaderState = (s) => window.seen.push(s.mode + ':' + s.index + ':' + s.paused + ':' + s.rate); true")
+        let speaker = BlockSpeaker.shared
+        speaker.volume = 0
+        defer { speaker.stop(); speaker.setRate(1, for: web); speaker.volume = 1 }
+        speaker.read(["今天的天气非常好，我们一起去公园散步，然后顺便买一些水果和蔬菜回来做晚饭吧。", "Two."], from: 0, for: web)
+        try await Task.sleep(for: .milliseconds(500))
+        speaker.togglePause(for: web)
+        speaker.setRate(1.5, for: web)
+        try await Task.sleep(for: .milliseconds(1500))
+        var seen = try await js(web, "window.seen") as? [String] ?? []
+        XCTAssertEqual(seen.last, "reader:0:true:1.5×")
+        speaker.togglePause(for: web)
+        for _ in 0..<80 {
+            seen = try await js(web, "window.seen") as? [String] ?? []
+            if seen.last?.hasPrefix("null") == true { break }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        XCTAssertEqual(Array(seen.suffix(3)), ["reader:0:false:1.5×", "reader:1:false:1.5×", "null:0:false:1.5×"])
+    }
+
+    /// 点控制条的停止：只读一块时，让路的官方朗读从原处继续；读整条回答时不接。
+    func testStopResumesReadAloudAfterASingleBlockOnly() async throws {
+        let web = try await blank()
+        _ = try await web.evaluateJavaScript("window.holds = []; window[Symbol.for('cc.readAloudHold')] = (w) => { window.holds.push(w); }; true", in: nil, contentWorld: .page)
+        let speaker = BlockSpeaker.shared
+        speaker.volume = 0
+        defer { speaker.stop(); speaker.volume = 1 }
+        speaker.read(["One two three four five six seven."], from: 0, for: web, resumeAtEnd: true)
+        speaker.userStop(for: web)
+        speaker.read(["One two three four five six seven."], from: 0, for: web)
+        speaker.userStop(for: web)
+        try await Task.sleep(for: .milliseconds(300))
+        let holds = try await web.evaluateJavaScript("window.holds", in: nil, contentWorld: .page) as? [String]
+        XCTAssertEqual(holds, ["hold", "resume", "hold", "drop"])
+    }
 }

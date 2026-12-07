@@ -180,4 +180,27 @@ final class ReadAloudMediaKeyScriptTests: XCTestCase {
         let muted = try await js(web, "t.a.muted") as? Bool
         XCTAssertEqual(muted, false)
     }
+
+    /// 关了又开网页增强（脚本拿掉再装上）时朗读还在播：新装的脚本把这个播放器接回来，控制条的状态和速度都能再设上。
+    func testReinstallPicksUpThePlayingReadAloud() async throws {
+        let web = try await page()
+        _ = try await js(web, "window[Symbol.for('cc.readAloudRate')](1.5); t.make(false); t.a.play().catch(() => {}); t.a.dispatchEvent(new Event('playing')); true")
+        var state = try await js(web, "[document.documentElement.getAttribute('data-cc-read-aloud'), t.a.playbackRate]") as? [Any]
+        XCTAssertEqual(state?.first as? String, "playing")
+        XCTAssertEqual(state?.last as? Double, 1.5)
+        _ = try await js(web, "window[Symbol.for('cc.readAloudReleaseMediaKey')](); true")
+        state = try await js(web, "[document.documentElement.hasAttribute('data-cc-read-aloud'), t.a.playbackRate]") as? [Any]
+        XCTAssertEqual(state?.first as? Bool, false)
+        XCTAssertEqual(state?.last as? Double, 1)
+        _ = try await js(web, AdapterScripts.readAloudReleaseMediaKeyUserScript + "; true")
+        _ = try await js(web, "window[Symbol.for('cc.readAloudRate')](1.5)")
+        state = try await js(web, "[document.documentElement.getAttribute('data-cc-read-aloud'), t.a.playbackRate]") as? [Any]
+        XCTAssertEqual(state?.first as? String, "playing")
+        XCTAssertEqual(state?.last as? Double, 1.5)
+        // 接回来的播放器照样能暂停、继续。
+        let toggled = try await js(web, "window[Symbol.for('cc.readAloudToggle')]()") as? Bool
+        XCTAssertEqual(toggled, true)
+        let paused = try await wait(web, "document.documentElement.getAttribute('data-cc-read-aloud') === 'paused'")
+        XCTAssertTrue(paused)
+    }
 }
