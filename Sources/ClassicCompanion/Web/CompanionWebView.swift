@@ -70,14 +70,29 @@ final class CompanionWebView: WKWebView {
     /// 这里接过这一项：先照常交给 WebKit，再对 SVG 图片补一份位图。
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
+        menuPagePoint = Self.pagePoint(viewPoint: lastMouseDown, viewHeight: bounds.height,
+                                       flipped: isFlipped, pageZoom: pageZoom)
+        // 正文的朗读入口（用户 12-07：每一段旁边都出按钮太碍事）：只在 ChatGPT 页面上加这一项。
+        if url?.host == "chatgpt.com" {
+            menu.addItem(.separator())
+            let read = menu.addItem(withTitle: L10n.string("menu.readFromHere"), action: #selector(readFromMenu(_:)), keyEquivalent: "")
+            read.target = self
+        }
         guard let item = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopyImage" }),
               let action = item.action, action != #selector(copyImageFromMenu(_:)) else { return }
         webKitCopyImageTarget = item.target
         webKitCopyImageAction = action
-        menuPagePoint = Self.pagePoint(viewPoint: lastMouseDown, viewHeight: bounds.height,
-                                       flipped: isFlipped, pageZoom: pageZoom)
         item.target = self
         item.action = #selector(copyImageFromMenu(_:))
+    }
+
+    /// 从右键点的地方开始朗读：位置交给页面脚本（speakBlockUserScript），那里没有可读的内容时响一声。
+    @objc private func readFromMenu(_ sender: NSMenuItem) {
+        let point = menuPagePoint
+        evaluateJavaScript("window.__ccReadFrom ? window.__ccReadFrom(\(point.x), \(point.y)) === true : false", in: nil, in: .defaultClient) { result in
+            if case .success(let value) = result, value as? Bool == true { return }
+            NSSound.beep()
+        }
     }
 
     @objc private func copyImageFromMenu(_ sender: NSMenuItem) {

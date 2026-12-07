@@ -21,6 +21,8 @@
 "menu.forward" = "下一頁";
 "menu.reload" = "重新載入";
 "menu.restartAudio" = "重新啟動音訊";
+"menu.readFromHere" = "從這裡朗讀";
+"menu.readAloudSpeed" = "朗讀速度";
 "menu.closeWindow" = "關閉視窗";
 "menu.edit" = "編輯";
 "menu.undo" = "還原";

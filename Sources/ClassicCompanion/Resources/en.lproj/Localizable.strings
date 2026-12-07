@@ -21,6 +21,8 @@
 "menu.forward" = "Forward";
 "menu.reload" = "Reload";
 "menu.restartAudio" = "Restart Audio";
+"menu.readFromHere" = "Read Aloud from Here";
+"menu.readAloudSpeed" = "Read Aloud Speed";
 "menu.closeWindow" = "Close Window";
 "menu.edit" = "Edit";
 "menu.undo" = "Undo";
