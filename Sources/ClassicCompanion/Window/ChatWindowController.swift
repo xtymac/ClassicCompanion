@@ -84,6 +84,12 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     private var dragStartedInQuick = false
     private var resizingForMode = false
     private var resizingByHand = false
+    /// 这次 live resize 开始时鼠标左键按着（真在拖边）。系统平铺（拖到屏幕边、平铺快捷键、窗口菜单里的平铺和填充）
+    /// 也发 live resize 通知，但开始时没按着鼠标：那种大小不记成完整窗口的大小（用户 2026-12-07：按钮切到完整窗口
+    /// 变成了半个屏幕宽、全屏高，就是记下了一次平铺）。
+    private var resizeStartedWithMouse = false
+    /// 鼠标左键现在按着没有（测试换掉它）。
+    var mouseButtonIsDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     /// 切到完整窗口或放好它时的左上角。切回小窗时还在这里，说明用户没有移动过它。
     private var fullTopLeftWhenPlaced: NSPoint?
     /// 双击铺满屏幕前完整窗口的位置和大小，再双击时回到这里（见 zoom()）。从小窗铺满的没有。
@@ -2273,16 +2279,42 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
             finishPendingSwap()
         }
         dragStartedInQuick = mode == .quick && resizingByHand
+        resizeStartedWithMouse = resizingByHand && mouseButtonIsDown()
         if resizingByHand { onWillChangeLayout?() }
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
         dragStartedInQuick = false
         if resizingByHand {
-            if mode == .full, let window { fullSizes.remember(window.frame.size) }
+            if mode == .full, let window { rememberFullSizeAfterResize(window) }
             onDidChangeLayout?()
         }
         resizingByHand = false
+        resizeStartedWithMouse = false
+    }
+
+    /// 手动拖边后记下完整窗口的大小。不是拖边开始的（系统平铺）、或者拖完正好是平铺的样子（贴着可用区域的边，
+    /// 宽是整个或一半、高是整个或一半）都不记：按钮切到完整窗口时还是原来的大小。
+    private func rememberFullSizeAfterResize(_ window: NSWindow) {
+        let frame = window.frame
+        let tiled = window.screen.map { Self.looksTiled(frame, in: visibleFrameOf($0)) } ?? false
+        guard resizeStartedWithMouse, !tiled else {
+            diagnostics.log("window", "完整窗口大小没记下：\(resizeStartedWithMouse ? "像系统平铺" : "不是拖边") "
+                            + "\(Int(frame.width))×\(Int(frame.height))")
+            return
+        }
+        fullSizes.remember(frame.size)
+    }
+
+    /// 像系统平铺出来的窗口：宽是可用区域的整个或一半，高也是整个或一半，并且左右、上下各贴着一条边。
+    /// 留 24 点余量，打开“平铺窗口留边距”时也认得出来。
+    nonisolated static func looksTiled(_ frame: NSRect, in visible: NSRect) -> Bool {
+        let near = { (a: CGFloat, b: CGFloat) in abs(a - b) <= 24 }
+        let width = near(frame.width, visible.width) || near(frame.width, visible.width / 2)
+        let height = near(frame.height, visible.height) || near(frame.height, visible.height / 2)
+        let side = near(frame.minX, visible.minX) || near(frame.maxX, visible.maxX)
+        let edge = near(frame.minY, visible.minY) || near(frame.maxY, visible.maxY)
+        return width && height && side && edge
     }
 
     /// ⌘M 不经过 hide()：快捷键唤醒时要用到这里记下的位置。
