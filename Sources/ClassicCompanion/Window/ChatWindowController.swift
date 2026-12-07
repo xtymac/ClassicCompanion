@@ -88,6 +88,12 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
     /// 也发 live resize 通知，但开始时没按着鼠标：那种大小不记成完整窗口的大小（用户 2026-12-07：按钮切到完整窗口
     /// 变成了半个屏幕宽、全屏高，就是记下了一次平铺）。
     private var resizeStartedWithMouse = false
+    /// 这次 live resize 开始时窗口的大小。
+    private var sizeAtLiveResizeStart: NSSize?
+    /// 小窗被拉宽（多半是系统平铺）切成完整模式之前的大小。系统把平铺的窗口还原（拖离屏幕边、“回到之前的大小”）时
+    /// 窗口回到这个大小，模式也跟着回到小窗（用户 2026-12-07：还原成小窗大小后按钮还当它是完整窗口，要点两次）。
+    /// 我们自己切模式或缩放时清掉。
+    private var quickSizeBeforeWidening: NSSize?
     /// 鼠标左键现在按着没有（测试换掉它）。
     var mouseButtonIsDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     /// 切到完整窗口或放好它时的左上角。切回小窗时还在这里，说明用户没有移动过它。
@@ -633,6 +639,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
                                ? nil : front?.bundleIdentifier)
 
         let modeChanged = newMode != nil && newMode != mode
+        if modeChanged { quickSizeBeforeWidening = nil }
         // 要在 onWillShow 之前：界面从那里就开始变化。
         let layoutWillChange = modeChanged && window.isVisible
         if layoutWillChange { onWillChangeLayout?() }
@@ -1316,6 +1323,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         finishCatchUp("缩放")
         finishPendingSwap()
         let visible = visibleFrameOf(screen)
+        quickSizeBeforeWidening = nil
         let target: NSRect
         if isZoomed(window, visible: visible) {
             let size = fullSizes.size ?? Self.fullSize
@@ -2280,6 +2288,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         }
         dragStartedInQuick = mode == .quick && resizingByHand
         resizeStartedWithMouse = resizingByHand && mouseButtonIsDown()
+        sizeAtLiveResizeStart = window?.frame.size
         if resizingByHand { onWillChangeLayout?() }
     }
 
@@ -2338,6 +2347,21 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidResize(_ notification: Notification) {
         if window?.inLiveResize == true { enterFullIfDraggedWide() }
+        returnToQuickIfRestored()
+    }
+
+    /// 被拉宽成完整模式的小窗又回到了拉宽前的大小（系统还原平铺）：模式跟着回到小窗，按钮的箭头和下一次点击才对得上。
+    /// 窗口不动，只改模式。我们自己切模式、缩放时不算（resizingForMode）。
+    func returnToQuickIfRestored() {
+        guard !resizingForMode, mode == .full, let window, let size = quickSizeBeforeWidening,
+              abs(window.frame.width - size.width) < 1, abs(window.frame.height - size.height) < 1 else { return }
+        quickSizeBeforeWidening = nil
+        diagnostics.log("window", "窗口还原成拉宽前的小窗大小，切回小窗模式")
+        diagnostics.recordShow(.modeSwitch, previousApp: nil)
+        onWillShow?(.quick)
+        mode = .quick
+        fullTopLeftWhenPlaced = nil
+        refreshInputMethodPosition()
     }
 
     /// 拖到 900 当场切换。窗口保持拖到的大小；小窗记下的位置不变，所以不走 show()。
@@ -2346,6 +2370,7 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate {
         guard dragStartedInQuick, mode == .quick, let window, window.frame.width >= Self.fullModeDragWidth else { return }
         diagnostics.log("window", "拉大小窗，切到完整模式")
         diagnostics.recordShow(.modeSwitch, previousApp: nil)
+        quickSizeBeforeWidening = sizeAtLiveResizeStart
         onWillShow?(.full)
         mode = .full
         refreshInputMethodPosition()
