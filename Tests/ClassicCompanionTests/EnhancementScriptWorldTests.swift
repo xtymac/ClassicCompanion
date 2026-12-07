@@ -55,24 +55,79 @@ final class EnhancementScriptWorldTests: XCTestCase {
         XCTAssertTrue(off.webView.configuration.userContentController.userScripts.isEmpty)
     }
 
-    /// 加载完成 3 秒后的渲染自检只为诊断日志：网页增强关着时不跑，开着时照常写“自检”那一行。
+    private func load(_ web: WKWebView) async throws {
+        web.loadHTMLString("<html><body><p>x</p></body></html>", baseURL: URL(string: "https://chatgpt.com/"))
+        let deadline = Date().addingTimeInterval(8)
+        while web.isLoading || web.url == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(web.isLoading, "页面没有加载完")
+    }
+
+    private func renderLines(_ d: Diagnostics) -> Int { d.entries.filter { $0.category == "render" }.count }
+
+    /// 渲染自检只为诊断日志：网页增强开着时写“自检”那一行，关着时不发脚本、不写。
+    /// 直接调用到点时跑的那个函数（runRenderCheck），不等 3 秒的定时器。
     func testTheRenderCheckRunsOnlyWithEnhancementsOn() async throws {
         let (on, onLog) = runtime(enhancements: true)
+        try await load(on.webView)
+        on.runRenderCheck()
+        _ = try await on.webView.evaluateJavaScript("0")   // 排在自检后面：它回来时自检的结果已经回来
+        XCTAssertEqual(renderLines(onLog), 1, "开着时写自检那一行")
+
         let (off, offLog) = runtime(enhancements: false)
-        for r in [on, off] {
-            r.webView.frame = CGRect(x: 0, y: 0, width: 720, height: 520)
-            r.webView.loadHTMLString("<html><body><p>x</p></body></html>", baseURL: URL(string: "https://chatgpt.com/"))
+        try await load(off.webView)
+        off.runRenderCheck()
+        _ = try await off.webView.evaluateJavaScript("0")
+        XCTAssertEqual(renderLines(offLog), 0, "关着时不跑自检")
+    }
+
+    /// 自检已经发出、结果还没回来时关掉网页增强：结果回来也不写。
+    func testARenderCheckAlreadySentIsNotLoggedAfterTheSwitchGoesOff() async throws {
+        let name = "EnhancementScriptWorldTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+        let settings = AppSettings(defaults: UserDefaults(suiteName: name)!)
+        settings.webEnhancements = true
+        let diagnostics = Diagnostics()
+        let runtime = WebRuntime(diagnostics: diagnostics, settings: settings, watchesNetwork: false)
+        addTeardownBlock { runtime.close() }
+        try await load(runtime.webView)
+        runtime.runRenderCheck()
+        settings.webEnhancements = false                         // 结果是异步回来的：这时还没回来
+        _ = try await runtime.webView.evaluateJavaScript("0")
+        XCTAssertEqual(renderLines(diagnostics), 0, "发出以后关掉的，不写")
+    }
+
+    /// 开着的弹窗和这一页共用脚本登记，加载时也装了这些脚本：关掉网页增强时，弹窗里装上的一并还原。
+    /// 弹窗的窗口从不显示。
+    func testTurningEnhancementsOffAlsoRestoresOpenPopups() async throws {
+        let name = "EnhancementScriptWorldTests.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+        let settings = AppSettings(defaults: UserDefaults(suiteName: name)!)
+        settings.webEnhancements = true
+        let runtime = WebRuntime(diagnostics: Diagnostics(), settings: settings, watchesNetwork: false)
+        addTeardownBlock { runtime.close() }
+        let popup = WKWebView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), configuration: runtime.webView.configuration)
+        let window = NSWindow(contentRect: popup.frame, styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = popup
+        runtime.adoptPopupForTesting(window)
+        try await load(runtime.webView)
+        try await load(popup)
+
+        let pageWorld = "[typeof window[Symbol.for('cc.readAloudReleaseMediaKey')], typeof window[Symbol.for('cc.readAloudCleanStart')]].join()"
+        let isolated = "typeof window.__ccRemoveEscape"
+        func installed(_ web: WKWebView) async throws -> [String] {
+            [try await web.evaluateJavaScript(pageWorld, contentWorld: .page) as? String ?? "?",
+             try await web.evaluateJavaScript(isolated, contentWorld: .defaultClient) as? String ?? "?"]
         }
-        let render = { (d: Diagnostics) in d.entries.filter { $0.category == "render" } }
-        let loaded = { (d: Diagnostics) in d.entries.contains { $0.category == "nav" && $0.message.hasPrefix("加载完成") } }
-        let deadline = Date().addingTimeInterval(8)
-        while render(onLog).isEmpty || !loaded(offLog), Date() < deadline {
-            try await Task.sleep(for: .milliseconds(50))
+        for web in [runtime.webView, popup] {
+            let state = try await installed(web)
+            XCTAssertEqual(state, ["function,function", "function"], "开着时装上了")
         }
-        XCTAssertTrue(loaded(offLog), "关着的那一页没有加载完")
-        XCTAssertEqual(render(onLog).count, 1, "开着时写自检那一行")
-        // 两页差不多同时加载完：开着的已经写了，关着的再多等一会儿（它的 3 秒也到了）。
-        try await Task.sleep(for: .milliseconds(800))
-        XCTAssertTrue(render(offLog).isEmpty, "关着时不跑自检")
+        settings.webEnhancements = false
+        runtime.applyEnhancementScripts()
+        for web in [runtime.webView, popup] {
+            let state = try await installed(web)
+            XCTAssertEqual(state, ["undefined,undefined", "undefined"], "关掉后还原了")
+        }
     }
 }
