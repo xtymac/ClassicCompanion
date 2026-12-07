@@ -867,6 +867,25 @@ final class PageTests: XCTestCase {
     }
 
     /// 停着不动也收（用户 12-06）；往后读就出来。输入框里有字、在生成回答、开着菜单、在底部时不收；光标在空的输入框里、鼠标停在底边不动也收。
+    /// 用户 12-07：快到底部时不用收，留点余量。滚动区域最多滚到 2576。
+    func testNearTheBottomTheComposerStays() async throws {
+        let recorder = Recorder()
+        let web = try await page(threadPage, recorder: recorder)
+        _ = try await js(web, "window.__ccAutoHideIdleMs = 150; 0")
+        _ = try await js(web, AdapterScripts.autoHideUserScript)
+        try await jump(web, to: 2576)
+        try await scroll(web, to: 2426)
+        let v1 = try await composerOut(web)
+        XCTAssertEqual(v1, false, "从底部往回滚 150 px 不收")
+        try await Task.sleep(for: .milliseconds(400))
+        let v2 = try await composerOut(web)
+        XCTAssertEqual(v2, false, "离底部 150 px 停着也不收")
+        try await jump(web, to: 2300)
+        try await Task.sleep(for: .milliseconds(400))
+        let v3 = try await composerOut(web)
+        XCTAssertEqual(v3, true, "离底部远了才收")
+    }
+
     func testStayingStillTucksTheComposer() async throws {
         let recorder = Recorder()
         let web = try await page(threadPage, recorder: recorder)

@@ -225,7 +225,8 @@ enum AdapterScripts {
         tell('composerShow' + why);
       };
       const showAll = why => { travel = 0; showComposer(why); };
-      const atBottom = sc => sc.scrollHeight - sc.clientHeight - sc.scrollTop < 32;
+      // 离底部 200 px 以内都算在底部：那里输入框几乎不挡内容，老收起反而不方便。
+      const atBottom = sc => sc.scrollHeight - sc.clientHeight - sc.scrollTop < 200;
       const editable = el => el instanceof Element && !!el.closest('textarea, input, [contenteditable="true"]');
       // 对话滚动区域：t 所在的、里面有输入框的那个滚动的元素。
       const threadOf = t => {
