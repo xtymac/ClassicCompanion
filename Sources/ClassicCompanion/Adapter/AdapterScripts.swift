@@ -517,7 +517,7 @@ enum AdapterScripts {
         appPaused = !!(s && s.paused);
         where.textContent = mode && s.count > 1 ? (s.index + 1) + '/' + s.count : '';
         drawBar();
-        draw(); place();
+        draw(); place(); placeAnswer();
       };
       // 应用告诉页面语音读到这一段的哪个词（位置按交给应用的文字算）。表格行、代码块没有逐词的位置，只标整段。
       const wordAt = (i, location, length) => {
@@ -528,9 +528,57 @@ enum AdapterScripts {
         wordMarks.add(range);
         if (CSS.highlights.get(WORD) !== wordMarks) CSS.highlights.set(WORD, wordMarks);
       };
+      // 整条回答的朗读按钮（用户 12-08：官方的朗读入口不见了，先用应用自己的朗读顶上）。鼠标在一条回答上时，
+      // 按钮出现在这条回答底下那排按钮（复制、分享……）的右边；点一下从头读这条回答，读的时候变成停止。
+      // 那排按钮按“复制”的 data-testid 找；找不到就放在回答右下角的外面（不盖住正文开头）。只加自己的按钮，不放进那一排里。
+      const TURN = '[data-turn-key], [data-testid^="conversation-turn-"], article';
+      const ansBtn = document.createElement('button');
+      ansBtn.id = 'cc-read-answer';
+      ansBtn.type = 'button';
+      ansBtn.style.cssText = btn.style.cssText + 'width:24px;height:24px;border-radius:12px;font:11px/24px system-ui,sans-serif;';
+      let answer = null, answerTimer = 0;
+      const answerOf = (target) => {
+        if (!(target instanceof Element)) return null;
+        let md = target.closest('.markdown');
+        if (!md) { const turn = target.closest(TURN); md = turn && turn.querySelector('.markdown'); }
+        return md && usable(md) && !md.closest(SKIP) ? md : null;
+      };
+      const placeAnswer = () => {
+        ansBtn.textContent = mode === 'reader' ? '\\u25A0' : '\\u25B6';
+        ansBtn.setAttribute('aria-label', mode === 'reader' ? 'Stop reading' : 'Read this answer');
+        if (!answer || !answer.isConnected || mode === 'block') { ansBtn.style.display = 'none'; return; }
+        const r = answer.getBoundingClientRect(), turn = answer.closest(TURN);
+        const copy = turn && turn.querySelector('[data-testid="copy-turn-action-button"]');
+        let left = Math.min(r.right + 6, innerWidth - 30), top = r.bottom - 24;
+        if (copy && copy.getClientRects().length) {
+          let row = copy.parentElement;
+          for (let n = 0; n < 3 && row.parentElement && row.querySelectorAll('button').length < 2; n++) row = row.parentElement;
+          const c = copy.getBoundingClientRect();
+          let right = c.right;
+          for (const b of row.querySelectorAll('button')) {
+            const br = b.getBoundingClientRect();
+            if (br.width && Math.abs(br.top - c.top) < 12) right = Math.max(right, br.right);
+          }
+          left = Math.min(right + 6, innerWidth - 30); top = c.top + (c.height - 24) / 2;
+        }
+        if (top < 50 || top > innerHeight - 30) { ansBtn.style.display = 'none'; return; }
+        ansBtn.style.left = left + 'px'; ansBtn.style.top = top + 'px';
+        ansBtn.style.display = 'block';
+      };
+      ansBtn.addEventListener('mousedown', (e) => e.preventDefault());
+      ansBtn.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (mode === 'reader') { post({ type: 'readerStop' }); return; }
+        if (answer && answer.isConnected && mode !== 'block') start(answer, 'text');
+      });
       let pointerX = -1, pointerY = -1, scrollFrame = 0;
       const onMove = (e) => {
         if (e.isTrusted !== false || e.clientX || e.clientY) { pointerX = e.clientX; pointerY = e.clientY; }
+        if (e.target === ansBtn) { clearTimeout(answerTimer); return; }
+        const over = answerOf(e.target);
+        clearTimeout(answerTimer);
+        if (over) { answer = over; placeAnswer(); }
+        else answerTimer = setTimeout(() => { answer = null; placeAnswer(); }, 600);
         if (e.target === btn) { clearTimeout(hideTimer); return; }
         const [el, k] = hoverFind(e.target);
         clearTimeout(hideTimer);
@@ -579,7 +627,7 @@ enum AdapterScripts {
               if (el) { block = el; kind = k; draw(); } else block = null;
             }
           }
-          place();
+          place(); placeAnswer();
         }, 30);
       };
       const onWheel = (e) => { if (!bar.contains(e.target)) lastWheel = Date.now(); };
@@ -591,6 +639,7 @@ enum AdapterScripts {
       document.addEventListener('wheel', onWheel, { capture: true, passive: true });
       window.addEventListener('resize', onScroll);
       document.documentElement.appendChild(btn);
+      document.documentElement.appendChild(ansBtn);
       document.documentElement.appendChild(bar);
       window.__ccReaderState = state;
       window.__ccReaderWord = wordAt;
@@ -610,7 +659,8 @@ enum AdapterScripts {
         window.removeEventListener('resize', onScroll);
         clearTimeout(hideTimer);
         unmark();
-        btn.remove(); bar.remove();
+        clearTimeout(answerTimer);
+        btn.remove(); bar.remove(); ansBtn.remove();
         if (style) style.remove();
         if (sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet);
         delete window.__ccReaderState;

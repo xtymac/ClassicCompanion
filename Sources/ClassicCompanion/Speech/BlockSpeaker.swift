@@ -19,7 +19,7 @@ final class BlockSpeaker: NSObject {
     private static let rateKey = "speechRate"
 
     private let synthesizer = AVSpeechSynthesizer()
-    /// 系统语音（不指定语音）。
+    /// 系统语音：能用到 Siri 语音（应用内语音 AVSpeechSynthesizer 用不出来）。每一段按语言指定语音。
     private let system = NSSpeechSynthesizer()
     /// 系统语音原本的语速（每分钟词数），档位在它上面乘。
     private let systemBaseRate: Float
@@ -102,13 +102,17 @@ final class BlockSpeaker: NSObject {
             guard !text.isEmpty else { index += 1; offset = 0; continue }
             lastLocation = offset
             let language = Self.speechLanguage(of: whole, overall: overall)
-            if Self.usesSystemVoice(for: language, preferred: Locale.preferredLanguages) {
-                system.rate = systemBaseRate * Float(rate)
-                system.volume = volume
-                guard system.startSpeaking(text) else { index += 1; offset = 0; continue }
+            // 都先交给系统语音（用户 12-08：尽量用 Siri 语音）：这个语言有 Siri 语音就指定它，没有就指定这个语言里
+            // 音质最好的；认不出语言时不指定，系统按文字自己挑（用的是“朗读内容”里各语言选的语音）。
+            // 指定不了、系统语音没有开始：退回下面的应用内语音。
+            let chosen = language.flatMap(Self.systemVoiceID(for:))
+            if chosen == nil || !system.setVoice(chosen.map { NSSpeechSynthesizer.VoiceName(rawValue: $0) }) { system.setVoice(nil) }
+            system.rate = systemBaseRate * Float(rate)
+            system.volume = volume
+            if system.startSpeaking(text) {
                 systemSpeaking = true
                 notify()
-                return "系统语音（\(language?.rawValue ?? "认不出语言")）"
+                return "系统语音（\(language?.rawValue ?? "认不出语言")，\(chosen.map(Self.shortVoiceName) ?? "系统自选")）"
             }
             let voice = language.flatMap(Self.voice(for:))
             let utterance = AVSpeechUtterance(string: text)
@@ -325,11 +329,33 @@ final class BlockSpeaker: NSObject {
         return recognizer.dominantLanguage
     }
 
-    /// 用不用系统语音：认不出语言，或者语言就是系统的第一语言（"en" 对 "en-JP"，"zh-Hans" 对 "zh-Hans-JP"）。
-    nonisolated static func usesSystemVoice(for language: NLLanguage?, preferred: [String]) -> Bool {
-        guard let language else { return true }
-        guard let first = preferred.first else { return false }
-        return first == language.rawValue || first.hasPrefix(language.rawValue + "-")
+    /// 交给系统语音时指定哪个语音：这个语言的 Siri 语音优先，没有就用音质最好的（voice(for:)）；都没有是 nil。
+    nonisolated static func systemVoiceID(for language: NLLanguage) -> String? {
+        let voices = AVSpeechSynthesisVoice.speechVoices().map { (identifier: $0.identifier, language: $0.language) }
+        return siriVoiceID(among: voices, prefixes: voicePrefixes(for: language)) ?? voice(for: language)?.identifier
+    }
+
+    /// 语言前缀按顺序找，第一个有 Siri 语音的前缀里的那个。
+    nonisolated static func siriVoiceID(among voices: [(identifier: String, language: String)], prefixes: [String]) -> String? {
+        for prefix in prefixes {
+            if let hit = voices.first(where: { $0.language.hasPrefix(prefix) && $0.identifier.hasPrefix("com.apple.siri.") }) { return hit.identifier }
+        }
+        return nil
+    }
+
+    /// 写日志用：语音标识的最后一段（不含正文）。
+    nonisolated static func shortVoiceName(_ identifier: String) -> String {
+        identifier.hasPrefix("com.apple.siri.") ? "Siri " + (identifier.split(separator: ".").last.map(String.init) ?? "") : (identifier.split(separator: ".").last.map(String.init) ?? identifier)
+    }
+
+    nonisolated static func voicePrefixes(for language: NLLanguage) -> [String] {
+        switch language {
+        case .simplifiedChinese: return ["zh-CN", "zh-TW", "zh-HK"]
+        case .traditionalChinese: return ["zh-TW", "zh-HK", "zh-CN"]
+        case .english: return ["en-US", "en-"]
+        case .japanese: return ["ja-"]
+        default: return [language.rawValue + "-", language.rawValue]
+        }
     }
 
     /// 按行拆开，凑成不超过 400 字的段：一段太长时开始出声慢。
@@ -350,14 +376,7 @@ final class BlockSpeaker: NSObject {
 
     /// 这种语言对应的、应用能指定的已安装语音里音质最高的。同音质时优先常用地区（zh-CN、zh-TW、en-US、ja-JP）。
     nonisolated static func voice(for language: NLLanguage) -> AVSpeechSynthesisVoice? {
-        let prefixes: [String]
-        switch language {
-        case .simplifiedChinese: prefixes = ["zh-CN", "zh-TW", "zh-HK"]
-        case .traditionalChinese: prefixes = ["zh-TW", "zh-HK", "zh-CN"]
-        case .english: prefixes = ["en-US", "en-"]
-        case .japanese: prefixes = ["ja-"]
-        default: prefixes = [language.rawValue + "-", language.rawValue]
-        }
+        let prefixes = voicePrefixes(for: language)
         let voices = AVSpeechSynthesisVoice.speechVoices()
         for prefix in prefixes {
             let matching = voices.filter { $0.language.hasPrefix(prefix) }

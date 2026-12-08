@@ -264,7 +264,42 @@ final class AnswerReaderScriptTests: XCTestCase {
             if seen.last?.hasPrefix("null") == true { break }
             try await Task.sleep(for: .milliseconds(250))
         }
-        XCTAssertEqual(Array(seen.suffix(4)), ["reader:1:false", "reader:1:true", "reader:3:false", "null:0:false"])
+        // 换语速、暂停时读到第几段要看语音有多快（Siri 语音读得快），这里只核对：暂停时还在同一段，然后跳到第 3 段，读完。
+        let tail = Array(seen.suffix(4))
+        XCTAssertEqual(tail.count, 4)
+        XCTAssertEqual(tail.first?.replacingOccurrences(of: ":false", with: ""), tail.dropFirst().first?.replacingOccurrences(of: ":true", with: ""))
+        XCTAssertEqual(Array(tail.suffix(2)), ["reader:3:false", "null:0:false"])
+    }
+
+    /// 整条回答的朗读按钮：鼠标在回答上时出现在底下那排按钮的右边，点一下从头读，读的时候点是停止；用户自己的消息上不出。
+    func testAnswerButtonSitsAfterTheActionRowAndReadsFromTheTop() async throws {
+        let web = try await page()
+        _ = try await js(web, """
+        (() => { const md = document.querySelector('.markdown'), turn = document.createElement('article');
+          md.replaceWith(turn); turn.appendChild(md);
+          turn.insertAdjacentHTML('beforeend', '<div><button id="copy" data-testid="copy-turn-action-button" style="width:20px;height:20px;padding:0">c</button>'
+            + '<button id="share" style="width:20px;height:20px;padding:0">s</button></div>');
+          return true; })()
+        """)
+        let probe = """
+        (() => { const b = document.getElementById('cc-read-answer'), s = document.getElementById('share').getBoundingClientRect(), r = b.getBoundingClientRect();
+          return [b.style.display, String(Math.round(r.left - s.right)), String(Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2) < 3), b.textContent]; })()
+        """
+        _ = try await js(web, "document.getElementById('mine').dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); true")
+        var state = try await js(web, probe) as? [String]
+        XCTAssertEqual(state?.first, "none")
+        _ = try await js(web, "document.getElementById('intro').dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); true")
+        state = try await js(web, probe) as? [String]
+        XCTAssertEqual(state, ["block", "6", "true", "▶"])
+        try await click(web, "#cc-read-answer")
+        XCTAssertEqual(inbox.messages.first?["type"] as? String, "readerStart")
+        XCTAssertEqual(inbox.messages.first?["index"] as? Int, 0)
+        XCTAssertEqual(inbox.messages.first?["segments"] as? [String], Self.all)
+        _ = try await js(web, "window.__ccReaderState({ mode: 'reader', index: 0, count: 9, paused: false, rate: '1\\u00D7' }); true")
+        state = try await js(web, probe) as? [String]
+        XCTAssertEqual(state?.last, "■")
+        try await click(web, "#cc-read-answer")
+        XCTAssertEqual(inbox.messages.first?["type"] as? String, "readerStop")
     }
 
     private func blank() async throws -> WKWebView {
