@@ -25,6 +25,17 @@ final class BlockSpeaker: NSObject {
     private let systemBaseRate: Float
     /// 系统语音正在读（或者暂停在）这个应用交给它的一段。
     private var systemSpeaking = false
+    /// 系统的“朗读所选内容”服务（TextEdit 右键“语音 → 开始朗读”用的那个，NSTextView.startSpeaking）：只有它按语言自动
+    /// 换成用户在系统里选的语音，中文 Siri 的短句也读得出来（用户 12-08 在 TextEdit 和签名的测试程序里听过；
+    /// NSSpeechSynthesizer、AVSpeechSynthesizer 两个接口都做不到：前者配中文 Siri 时短句不出声，后者取不到 Siri 语音）。
+    /// 它只有开始、停止、在不在读：语速跟系统设置走，没有暂停（暂停 = 停下，继续时这一句从头读），不报读到哪个词。
+    private let selectionView = NSTextView(frame: .zero)
+    private var selectionSpeaking = false
+    private var selectionTimer: Timer?
+    private var selectionStarted = Date.distantPast
+    private var selectionHeard = false
+    /// 测试用：定死走不走系统的朗读服务，不看这台机器的设置。
+    var followSystemSpeech: Bool?
     /// 正在读的内容来自哪个网页视图：读到哪一段、读完或停下都告诉它。
     private weak var webView: WKWebView?
     /// 要读的各段，一次只交一段给语音：这样才知道读到哪一段，也才能随时跳到别的段。
@@ -110,6 +121,20 @@ final class BlockSpeaker: NSObject {
             //   中文除外：系统语音配中文 Siri 时短句只出不到一秒就结束（同一句 0.9 秒对 3.3 秒，`say` 命令也一样），
             //   所以中文用应用内语音里音质最好的。
             // - 认不出语言：交给系统语音，不指定，让系统自己挑。
+            if followSystemSpeech ?? Self.followsSystemSpeech() {
+                offset = 0
+                selectionView.string = whole
+                selectionView.startSpeaking(nil)
+                selectionSpeaking = true
+                selectionStarted = Date()
+                selectionHeard = false
+                selectionTimer?.invalidate()
+                selectionTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.selectionPoll() }
+                }
+                notify()
+                return "系统朗读服务"
+            }
             let chosen = language.flatMap(Self.systemVoiceID(for:))
             var voice = chosen.flatMap(AVSpeechSynthesisVoice.init(identifier:))
             let chinese = language == .simplifiedChinese || language == .traditionalChinese
@@ -145,6 +170,25 @@ final class BlockSpeaker: NSObject {
             systemSpeaking = false
             system.stopSpeaking()
         }
+        if selectionSpeaking {
+            selectionSpeaking = false
+            selectionTimer?.invalidate()
+            selectionTimer = nil
+            selectionView.stopSpeaking(nil)
+        }
+    }
+
+    /// 系统的朗读服务不回话，隔一会儿问一次还在不在读：读过、现在不读了，就是这一句读完了。
+    /// 一直没开始（1.5 秒）也当读完，接下一句，不卡住。
+    private func selectionPoll() {
+        guard selectionSpeaking else { return }
+        let speaking = (NSApp.responds(to: Selector(("isSpeaking"))) ? NSApp.value(forKey: "isSpeaking") as? Bool : nil) ?? false
+        if speaking { selectionHeard = true; return }
+        guard selectionHeard || Date().timeIntervalSince(selectionStarted) > 1.5 else { return }
+        selectionSpeaking = false
+        selectionTimer?.invalidate()
+        selectionTimer = nil
+        advance()
     }
 
     /// 停下。resumeReadAloud：给它让路的官方朗读要不要从原处继续（用户点停止：继续；用户另开了官方朗读、
@@ -202,6 +246,8 @@ final class BlockSpeaker: NSObject {
             if systemSpeaking { system.continueSpeaking() } else { synthesizer.continueSpeaking() }
         } else {
             paused = true
+            // 系统的朗读服务没有暂停：停下，继续时这一句从头读。
+            if selectionSpeaking { halt(); stalled = true; notify(); return }
             if systemSpeaking { system.pauseSpeaking(at: .immediateBoundary) } else { synthesizer.pauseSpeaking(at: .immediate) }
         }
         notify()
@@ -240,6 +286,8 @@ final class BlockSpeaker: NSObject {
         rate = new
         UserDefaults.standard.set(rate, forKey: Self.rateKey)
         guard webView === from else { notify(from); return }
+        // 系统的朗读服务的语速跟系统设置走，这里改不了：不打断正在读的这一句。
+        if selectionSpeaking { notify(); return }
         // 正在读的这一段：从刚读到的词起用新语速接着读。
         let at = lastLocation
         halt()
@@ -346,6 +394,13 @@ final class BlockSpeaker: NSObject {
         if let id = chosenVoiceID(in: chosen as? [Any] ?? [], for: language) { return id }
         let voices = AVSpeechSynthesisVoice.speechVoices().map { (identifier: $0.identifier, language: $0.language) }
         return siriVoiceID(among: voices, prefixes: voicePrefixes(for: language))
+    }
+
+    /// 走不走系统的朗读服务：用户在系统设置“朗读内容”里给任何一个语言选过语音就走。跑测试时不走（它会真的出声，音量管不了）。
+    nonisolated static func followsSystemSpeech() -> Bool {
+        if NSClassFromString("XCTestCase") != nil { return false }
+        let chosen = CFPreferencesCopyAppValue("SpokenContentDefaultVoiceSelectionsByLanguage" as CFString, "com.apple.Accessibility" as CFString)
+        return !((chosen as? [Any]) ?? []).isEmpty
     }
 
     /// 系统存的“各语言选的语音”：一个语言代码、一项设置交替排（cmn 是普通话，yue 是粤语，其余是 ja、en 这样的代码）。
