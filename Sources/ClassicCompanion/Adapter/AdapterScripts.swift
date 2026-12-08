@@ -631,7 +631,8 @@ enum AdapterScripts {
           if (small.length) {
             const lowest = Math.max(...small.map(x => x.top));
             const row = small.filter(x => Math.abs(x.top - lowest) < 8);
-            if (row.length >= 2) rects = row;
+            // 那一排在这一轮的最下面；回答里嵌的图、卡片里也有小按钮，不在最下面的不算（用户 12-08：按钮跑到卡片里去了）。
+            if (row.length >= 2 && lowest > r.bottom - 120) rects = row;
           }
         }
         // 找不到那排按钮：放在这一轮的下面、和正文左边对齐。
@@ -641,9 +642,9 @@ enum AdapterScripts {
           left = Math.min(Math.max(...rects.map(x => x.right)) + 6, innerWidth - 30);
           top = rects[0].top + (rects[0].height - 24) / 2;
         }
-        // 那排按钮不在窗口里（回答很长）：按钮停在窗口里靠下的地方，不用滚到底才能点。
-        if (top > innerHeight - 30) top = innerHeight - 150;
-        if (top < 50) { ansBtn.style.display = 'none'; return; }
+        // 那排按钮不在窗口里（回答很长）：不显示。原来停在窗口里靠下的地方，结果盖在正文、卡片上面
+        // （用户 12-08：按钮跑到外面来了）；这时每一段旁边有鼠标移上去的按钮，朗读中控制条上有停止。
+        if (top > innerHeight - 30 || top < 50) { ansBtn.style.display = 'none'; return; }
         ansBtn.style.left = left + 'px'; ansBtn.style.top = top + 'px';
         ansBtn.style.display = 'block';
       };
