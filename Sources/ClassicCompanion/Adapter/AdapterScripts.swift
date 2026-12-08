@@ -530,27 +530,48 @@ enum AdapterScripts {
       };
       // 整条回答的朗读按钮（用户 12-08：官方的朗读入口不见了，先用应用自己的朗读顶上）。鼠标在一条回答上时，
       // 按钮出现在这条回答底下那排按钮（复制、分享……）的右边；点一下从头读这条回答，读的时候变成停止。
-      // 那排按钮按“复制”的 data-testid 找；找不到就放在回答右下角的外面（不盖住正文开头）。只加自己的按钮，不放进那一排里。
+      // 那排按钮按“复制”的 data-testid 找。只加自己的按钮，不放进那一排里。
       const TURN = '[data-turn-key], [data-testid^="conversation-turn-"], article';
       const ansBtn = document.createElement('button');
       ansBtn.id = 'cc-read-answer';
       ansBtn.type = 'button';
       ansBtn.style.cssText = btn.style.cssText + 'width:24px;height:24px;border-radius:12px;font:11px/24px system-ui,sans-serif;';
       let answer = null, answerTimer = 0;
+      // 真实页面上一个 [data-turn-key] 里是一问一答（2026-11 实测），回答没有自己的容器可认；
+      // 回答从隐藏的小标题 h4[data-conversation-role="assistant"] 后面开始。鼠标在这一段里才出按钮，从它后面第一段读起。
+      // 返回 { turn, first, head }：first 是回答的第一段。认不出小标题时：这一轮里用户消息以外的都算回答。
+      let answerCache = null;
       const answerOf = (target) => {
-        if (!(target instanceof Element)) return null;
-        let md = target.closest('.markdown');
-        if (!md) { const turn = target.closest(TURN); md = turn && turn.querySelector('.markdown'); }
-        return md && usable(md) && !md.closest(SKIP) ? md : null;
+        if (!(target instanceof Element) || target.closest('[data-user-message-bubble]')) return null;
+        let turn = target.closest(TURN) || target.closest('.markdown');
+        if (!turn || !usable(turn)) return null;
+        for (let up = turn.parentElement && turn.parentElement.closest(TURN); up; up = up.parentElement && up.parentElement.closest(TURN)) turn = up;
+        const head = turn.querySelector('h4[data-conversation-role="assistant"]');
+        if (head && !(head.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)) return null;
+        if (answerCache && answerCache.turn === turn && answerCache.first.isConnected && Date.now() - answerCache.at < 1000) return answerCache;
+        let first = null;
+        for (const el of turn.querySelectorAll(TEXT + ', pre, table')) {
+          if (el.closest(SKIP) || !el.getClientRects().length) continue;
+          if (head && !(head.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+          first = el; break;
+        }
+        answerCache = first ? { turn, first, head, at: Date.now() } : null;
+        return answerCache;
       };
       const placeAnswer = () => {
         ansBtn.textContent = mode === 'reader' ? '\\u25A0' : '\\u25B6';
         ansBtn.setAttribute('aria-label', mode === 'reader' ? 'Stop reading' : 'Read this answer');
-        if (!answer || !answer.isConnected || mode === 'block') { ansBtn.style.display = 'none'; return; }
-        const r = answer.getBoundingClientRect(), turn = answer.closest(TURN);
-        const copy = turn && turn.querySelector('[data-testid="copy-turn-action-button"]');
-        let left = Math.min(r.right + 6, innerWidth - 30), top = r.bottom - 24;
-        if (copy && copy.getClientRects().length) {
+        if (!answer || !answer.turn.isConnected || !answer.first.isConnected || mode === 'block') { ansBtn.style.display = 'none'; return; }
+        const { turn, first, head } = answer;
+        const r = turn.getBoundingClientRect();
+        // 这条回答自己的那排按钮：小标题后面最后一个“复制”。
+        let copy = null;
+        for (const c of turn.querySelectorAll('[data-testid="copy-turn-action-button"]')) {
+          if (c.getClientRects().length && (!head || (head.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING))) copy = c;
+        }
+        // 找不到那排按钮：放在这一轮的下面、和正文左边对齐。
+        let left = Math.max(2, first.getBoundingClientRect().left), top = r.bottom + 2;
+        if (copy) {
           let row = copy.parentElement;
           for (let n = 0; n < 3 && row.parentElement && row.querySelectorAll('button').length < 2; n++) row = row.parentElement;
           const c = copy.getBoundingClientRect();
@@ -561,7 +582,9 @@ enum AdapterScripts {
           }
           left = Math.min(right + 6, innerWidth - 30); top = c.top + (c.height - 24) / 2;
         }
-        if (top < 50 || top > innerHeight - 30) { ansBtn.style.display = 'none'; return; }
+        // 那排按钮不在窗口里（回答很长）：按钮停在窗口里靠下的地方，不用滚到底才能点。
+        if (top > innerHeight - 30) top = innerHeight - 150;
+        if (top < 50) { ansBtn.style.display = 'none'; return; }
         ansBtn.style.left = left + 'px'; ansBtn.style.top = top + 'px';
         ansBtn.style.display = 'block';
       };
@@ -569,7 +592,7 @@ enum AdapterScripts {
       ansBtn.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation();
         if (mode === 'reader') { post({ type: 'readerStop' }); return; }
-        if (answer && answer.isConnected && mode !== 'block') start(answer, 'text');
+        if (answer && answer.first.isConnected && mode !== 'block') start(answer.first, 'text');
       });
       let pointerX = -1, pointerY = -1, scrollFrame = 0;
       const onMove = (e) => {
