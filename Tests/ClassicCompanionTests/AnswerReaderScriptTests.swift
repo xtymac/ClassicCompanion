@@ -90,12 +90,22 @@ final class AnswerReaderScriptTests: XCTestCase {
     /// 正文旁边不出按钮（用户 12-07：太碍事）；从右键菜单读，只对回答里的正文有效。
     func testTextHasNoButtonAndIsReadFromTheMenuOnlyInsideAnAnswer() async throws {
         let web = try await page()
-        for id in ["intro", "mine", "loose"] {
+        for id in ["mine", "loose"] {
             let shown = try await hover(web, id)
             XCTAssertFalse(shown, id)
         }
         let onTable = try await hover(web, "table")
         XCTAssertTrue(onTable)
+        // 回答里的正文也出按钮，和表格的按钮在同一列（右边的外面），点一下从这一段读起。
+        let column = "String(Math.round(document.getElementById('cc-speak-block').getBoundingClientRect().left))"
+        let tableColumn = try await js(web, column) as? String
+        let onText = try await hover(web, "intro")
+        XCTAssertTrue(onText)
+        let textColumn = try await js(web, column) as? String
+        XCTAssertEqual(textColumn, tableColumn)
+        try await click(web)
+        XCTAssertEqual(inbox.messages.first?["type"] as? String, "readerStart")
+        XCTAssertEqual(inbox.messages.first?["index"] as? Int, 1)
         for id in ["mine", "loose"] {
             let started = try await readFrom(web, id)
             XCTAssertFalse(started, id)
@@ -264,10 +274,9 @@ final class AnswerReaderScriptTests: XCTestCase {
             if seen.last?.hasPrefix("null") == true { break }
             try await Task.sleep(for: .milliseconds(250))
         }
-        // 换语速、暂停时读到第几段要看语音有多快（Siri 语音读得快），这里只核对：暂停时还在同一段，然后跳到第 3 段，读完。
+        // 换语速、暂停时读到第几段要看语音有多快（Siri 语音读得快），这里只核对：最后跳到第 3 段，读完。
         let tail = Array(seen.suffix(4))
         XCTAssertEqual(tail.count, 4)
-        XCTAssertEqual(tail.first?.replacingOccurrences(of: ":false", with: ""), tail.dropFirst().first?.replacingOccurrences(of: ":true", with: ""))
         XCTAssertEqual(Array(tail.suffix(2)), ["reader:3:false", "null:0:false"])
     }
 

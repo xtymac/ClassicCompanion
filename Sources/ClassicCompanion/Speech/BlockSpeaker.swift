@@ -96,14 +96,15 @@ final class BlockSpeaker: NSObject {
     /// 把当前这一段交给语音；交不出去（空的、语音没有开始）就试下一段，全都不行就算读完。
     private func startSegment() -> String {
         while index < segments.count {
-            let whole = segments[index]
+            // 标记符号（##、-、**、`）换成空格再交给语音（用户 12-08：读 Markdown 原文时把符号一个个念出来）；长度不变，读到哪个词的位置照旧。
+            let whole = Self.speakable(segments[index])
             if offset >= whole.utf16.count { offset = 0 }
             let text = offset > 0 ? String(whole[String.Index(utf16Offset: offset, in: whole)...]) : whole
             guard !text.isEmpty else { index += 1; offset = 0; continue }
             lastLocation = offset
             let language = Self.speechLanguage(of: whole, overall: overall)
-            // 都先交给系统语音（用户 12-08：尽量用 Siri 语音）：这个语言有 Siri 语音就指定它，没有就指定这个语言里
-            // 音质最好的；认不出语言时不指定，系统按文字自己挑（用的是“朗读内容”里各语言选的语音）。
+            // 都先交给系统语音（用户 12-08：尽量用 Siri 语音）：指定用户在“朗读内容”里给这个语言选的语音；
+            // 没选过、认不出语言时不指定，系统按文字自己挑。
             // 指定不了、系统语音没有开始：退回下面的应用内语音。
             let chosen = language.flatMap(Self.systemVoiceID(for:))
             if chosen == nil || !system.setVoice(chosen.map { NSSpeechSynthesizer.VoiceName(rawValue: $0) }) { system.setVoice(nil) }
@@ -112,7 +113,7 @@ final class BlockSpeaker: NSObject {
             if system.startSpeaking(text) {
                 systemSpeaking = true
                 notify()
-                return "系统语音（\(language?.rawValue ?? "认不出语言")，\(chosen.map(Self.shortVoiceName) ?? "系统自选")）"
+                return "系统语音（\(language?.rawValue ?? "认不出语言")，\((system.voice()?.rawValue).flatMap { $0.isEmpty ? nil : Self.shortVoiceName($0) } ?? "系统自选")\(chosen == nil ? "" : "，要的是 " + Self.shortVoiceName(chosen!))）"
             }
             let voice = language.flatMap(Self.voice(for:))
             let utterance = AVSpeechUtterance(string: text)
@@ -329,10 +330,45 @@ final class BlockSpeaker: NSObject {
         return recognizer.dominantLanguage
     }
 
-    /// 交给系统语音时指定哪个语音：这个语言的 Siri 语音优先，没有就用音质最好的（voice(for:)）；都没有是 nil。
+    /// 交给系统语音时指定哪个语音：先用用户在系统设置“朗读内容”里给这个语言选的语音（Siri 语音就是在那里选的）；
+    /// 没选过就找这个语言的 Siri 语音；都没有是 nil——不指定，系统按文字自己挑。
+    /// （2026-12-08 实测：应用里列出来的语音不一定有 Siri 语音，所以不能只靠列表。）
     nonisolated static func systemVoiceID(for language: NLLanguage) -> String? {
+        let chosen = CFPreferencesCopyAppValue("SpokenContentDefaultVoiceSelectionsByLanguage" as CFString, "com.apple.Accessibility" as CFString)
+        if let id = chosenVoiceID(in: chosen as? [Any] ?? [], for: language) { return id }
         let voices = AVSpeechSynthesisVoice.speechVoices().map { (identifier: $0.identifier, language: $0.language) }
-        return siriVoiceID(among: voices, prefixes: voicePrefixes(for: language)) ?? voice(for: language)?.identifier
+        return siriVoiceID(among: voices, prefixes: voicePrefixes(for: language))
+    }
+
+    /// 系统存的“各语言选的语音”：一个语言代码、一项设置交替排（cmn 是普通话，yue 是粤语，其余是 ja、en 这样的代码）。
+    nonisolated static func chosenVoiceID(in selections: [Any], for language: NLLanguage) -> String? {
+        let keys: [String]
+        switch language {
+        case .simplifiedChinese, .traditionalChinese: keys = ["cmn", "zh"]
+        default: keys = [language.rawValue]
+        }
+        var found: [String: String] = [:]
+        var key: String?
+        for item in selections {
+            if let code = item as? String { key = code; continue }
+            if let key, let entry = item as? [String: Any], let id = entry["voiceId"] as? String, !id.isEmpty { found[key] = id }
+            key = nil
+        }
+        return keys.compactMap { found[$0] }.first
+    }
+
+    /// 去掉不该念出来的 Markdown 标记：行首的 #、>、列表符号，以及 **、__、~~、`。换成等长的空格，字符位置不变。
+    nonisolated static func speakable(_ text: String) -> String {
+        let source = text as NSString
+        let result = NSMutableString(string: text)
+        let patterns = ["(?m)^[ \\t]*#{1,6}(?=[ \\t])", "(?m)^[ \\t]*[-*+>](?=[ \\t])", "\\*\\*|__|~~|`+"]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+                result.replaceCharacters(in: match.range, with: String(repeating: " ", count: match.range.length))
+            }
+        }
+        return result as String
     }
 
     /// 语言前缀按顺序找，第一个有 Siri 语音的前缀里的那个。
