@@ -141,13 +141,15 @@ final class SpeakBlockScriptTests: XCTestCase {
         XCTAssertEqual(gone, true)
     }
 
-    func testSystemVoiceIsUsedForTheSystemLanguageAndUnknownText() {
-        XCTAssertTrue(BlockSpeaker.usesSystemVoice(for: .english, preferred: ["en-JP", "ja-JP"]))
-        XCTAssertTrue(BlockSpeaker.usesSystemVoice(for: .simplifiedChinese, preferred: ["zh-Hans-JP"]))
-        XCTAssertTrue(BlockSpeaker.usesSystemVoice(for: nil, preferred: ["en-JP"]))
-        XCTAssertFalse(BlockSpeaker.usesSystemVoice(for: .simplifiedChinese, preferred: ["en-JP", "zh-Hans-JP"]))
-        XCTAssertFalse(BlockSpeaker.usesSystemVoice(for: .traditionalChinese, preferred: ["zh-Hans-JP"]))
-        XCTAssertFalse(BlockSpeaker.usesSystemVoice(for: .japanese, preferred: []))
+    func testSiriVoiceIsPreferredForALanguage() {
+        let voices = [(identifier: "com.apple.voice.compact.zh-CN.Tingting", language: "zh-CN"),
+                      (identifier: "com.apple.siri.natural.Linfei", language: "zh-CN"),
+                      (identifier: "com.apple.siri.natural.en-US-G", language: "en-US"),
+                      (identifier: "com.apple.voice.premium.ja-JP.Kyoko", language: "ja-JP")]
+        XCTAssertEqual(BlockSpeaker.siriVoiceID(among: voices, prefixes: BlockSpeaker.voicePrefixes(for: .simplifiedChinese)), "com.apple.siri.natural.Linfei")
+        XCTAssertEqual(BlockSpeaker.siriVoiceID(among: voices, prefixes: BlockSpeaker.voicePrefixes(for: .english)), "com.apple.siri.natural.en-US-G")
+        XCTAssertNil(BlockSpeaker.siriVoiceID(among: voices, prefixes: BlockSpeaker.voicePrefixes(for: .japanese)))
+        XCTAssertEqual(BlockSpeaker.shortVoiceName("com.apple.siri.natural.Linfei"), "Siri Linfei")
     }
 
     func testPartsKeepLinesTogetherUpTo400Characters() {
