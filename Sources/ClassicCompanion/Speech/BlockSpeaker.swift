@@ -103,23 +103,27 @@ final class BlockSpeaker: NSObject {
             guard !text.isEmpty else { index += 1; offset = 0; continue }
             lastLocation = offset
             let language = Self.speechLanguage(of: whole, overall: overall)
-            // 语音（用户 12-08：尽量用 Siri 语音）：用户在“朗读内容”里给这个语言选的语音，没选过就找这个语言的 Siri 语音，
-            // 再没有用这个语言里音质最好的。都交给 AVSpeechSynthesizer 按标识指定。
-            // 不走系统语音（NSSpeechSynthesizer）：它配中文 Siri 语音时短句只出半秒就结束、长段会丢掉前面的句子
-            // （2026-12-08 实测，同一句合成出来 0.9 秒对 3.3 秒），而回答是一句一句交的。
-            // 只有认不出语言、找不到语音时才交给系统语音，让系统自己挑。
-            let voice = language.flatMap { language in
-                Self.systemVoiceID(for: language).flatMap(AVSpeechSynthesisVoice.init(identifier:)) ?? Self.voice(for: language)
-            }
-            if voice == nil {
+            // 语音（用户 12-08：尽量用 Siri 语音）。先看用户在“朗读内容”里给这个语言选的语音（没选过就找这个语言的 Siri 语音）：
+            // - 应用内语音（AVSpeechSynthesizer）认得它：用应用内语音按标识指定。
+            // - 认不得（Siri 语音：系统不让第三方应用在这个接口里用，2026-12-08 实测签名后的程序里按标识取是空的）：
+            //   交给系统语音（NSSpeechSynthesizer）指定它，英文 Siri 这样读是正常的。
+            //   中文除外：系统语音配中文 Siri 时短句只出不到一秒就结束（同一句 0.9 秒对 3.3 秒，`say` 命令也一样），
+            //   所以中文用应用内语音里音质最好的。
+            // - 认不出语言：交给系统语音，不指定，让系统自己挑。
+            let chosen = language.flatMap(Self.systemVoiceID(for:))
+            var voice = chosen.flatMap(AVSpeechSynthesisVoice.init(identifier:))
+            let chinese = language == .simplifiedChinese || language == .traditionalChinese
+            let viaSystem = voice == nil && (language == nil || (chosen != nil && !chinese))
+            if viaSystem, system.setVoice(chosen.map { NSSpeechSynthesizer.VoiceName(rawValue: $0) }) {
                 system.rate = systemBaseRate * Float(rate)
                 system.volume = volume
                 if system.startSpeaking(text) {
                     systemSpeaking = true
                     notify()
-                    return "系统语音（\(language?.rawValue ?? "认不出语言")，系统自选）"
+                    return "系统语音（\(language?.rawValue ?? "认不出语言")，\(chosen.map(Self.shortVoiceName) ?? "系统自选")）"
                 }
             }
+            if voice == nil { voice = language.flatMap(Self.voice(for:)) }
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = voice
             utterance.rate = Self.utteranceRate(rate)
