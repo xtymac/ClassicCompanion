@@ -19,7 +19,7 @@ final class BlockSpeaker: NSObject {
     private static let rateKey = "speechRate"
 
     private let synthesizer = AVSpeechSynthesizer()
-    /// 系统语音：能用到 Siri 语音（应用内语音 AVSpeechSynthesizer 用不出来）。每一段按语言指定语音。
+    /// 系统语音（不指定语音）：只在认不出语言、找不到语音时用。
     private let system = NSSpeechSynthesizer()
     /// 系统语音原本的语速（每分钟词数），档位在它上面乘。
     private let systemBaseRate: Float
@@ -103,19 +103,23 @@ final class BlockSpeaker: NSObject {
             guard !text.isEmpty else { index += 1; offset = 0; continue }
             lastLocation = offset
             let language = Self.speechLanguage(of: whole, overall: overall)
-            // 都先交给系统语音（用户 12-08：尽量用 Siri 语音）：指定用户在“朗读内容”里给这个语言选的语音；
-            // 没选过、认不出语言时不指定，系统按文字自己挑。
-            // 指定不了、系统语音没有开始：退回下面的应用内语音。
-            let chosen = language.flatMap(Self.systemVoiceID(for:))
-            if chosen == nil || !system.setVoice(chosen.map { NSSpeechSynthesizer.VoiceName(rawValue: $0) }) { system.setVoice(nil) }
-            system.rate = systemBaseRate * Float(rate)
-            system.volume = volume
-            if system.startSpeaking(text) {
-                systemSpeaking = true
-                notify()
-                return "系统语音（\(language?.rawValue ?? "认不出语言")，\((system.voice()?.rawValue).flatMap { $0.isEmpty ? nil : Self.shortVoiceName($0) } ?? "系统自选")\(chosen == nil ? "" : "，要的是 " + Self.shortVoiceName(chosen!))）"
+            // 语音（用户 12-08：尽量用 Siri 语音）：用户在“朗读内容”里给这个语言选的语音，没选过就找这个语言的 Siri 语音，
+            // 再没有用这个语言里音质最好的。都交给 AVSpeechSynthesizer 按标识指定。
+            // 不走系统语音（NSSpeechSynthesizer）：它配中文 Siri 语音时短句只出半秒就结束、长段会丢掉前面的句子
+            // （2026-12-08 实测，同一句合成出来 0.9 秒对 3.3 秒），而回答是一句一句交的。
+            // 只有认不出语言、找不到语音时才交给系统语音，让系统自己挑。
+            let voice = language.flatMap { language in
+                Self.systemVoiceID(for: language).flatMap(AVSpeechSynthesisVoice.init(identifier:)) ?? Self.voice(for: language)
             }
-            let voice = language.flatMap(Self.voice(for:))
+            if voice == nil {
+                system.rate = systemBaseRate * Float(rate)
+                system.volume = volume
+                if system.startSpeaking(text) {
+                    systemSpeaking = true
+                    notify()
+                    return "系统语音（\(language?.rawValue ?? "认不出语言")，系统自选）"
+                }
+            }
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = voice
             utterance.rate = Self.utteranceRate(rate)
@@ -123,7 +127,7 @@ final class BlockSpeaker: NSObject {
             active = ObjectIdentifier(utterance)
             synthesizer.speak(utterance)
             notify()
-            return voice.map { "\($0.name)（\($0.language)）" } ?? "系统默认语音"
+            return voice.map { "\(Self.shortVoiceName($0.identifier))（\($0.language)）" } ?? "系统默认语音"
         }
         finishAll()
         return "语音没有开始"
@@ -330,7 +334,7 @@ final class BlockSpeaker: NSObject {
         return recognizer.dominantLanguage
     }
 
-    /// 交给系统语音时指定哪个语音：先用用户在系统设置“朗读内容”里给这个语言选的语音（Siri 语音就是在那里选的）；
+    /// 这个语言用哪个语音（标识）：先用用户在系统设置“朗读内容”里给这个语言选的语音（Siri 语音就是在那里选的）；
     /// 没选过就找这个语言的 Siri 语音；都没有是 nil——不指定，系统按文字自己挑。
     /// （2026-12-08 实测：应用里列出来的语音不一定有 Siri 语音，所以不能只靠列表。）
     nonisolated static func systemVoiceID(for language: NLLanguage) -> String? {

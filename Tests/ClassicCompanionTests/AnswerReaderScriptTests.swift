@@ -282,6 +282,15 @@ final class AnswerReaderScriptTests: XCTestCase {
 
     /// 整条回答的朗读按钮：鼠标在回答上时出现在底下那排按钮的右边，点一下从头读，读的时候点是停止；用户自己的消息上不出。
     func testAnswerButtonSitsAfterTheActionRowAndReadsFromTheTop() async throws {
+        try await answerButton(copyMark: #"data-testid="copy-turn-action-button""#)
+    }
+
+    /// “复制”没有那个标识时（真实页面 2026-12-08）：按样子认出那一排小按钮，位置一样。
+    func testAnswerButtonFindsTheActionRowWithoutTheCopyMark() async throws {
+        try await answerButton(copyMark: "")
+    }
+
+    private func answerButton(copyMark: String) async throws {
         let web = try await page()
         _ = try await js(web, """
         (() => { const md = document.querySelector('.markdown'), turn = document.createElement('div');
@@ -292,7 +301,7 @@ final class AnswerReaderScriptTests: XCTestCase {
             + '<h4 class="sr-only" data-conversation-role="assistant">ChatGPT said:</h4>');
           md.className = 'answer-body';
           turn.appendChild(md);
-          turn.insertAdjacentHTML('beforeend', '<div><button id="copy" data-testid="copy-turn-action-button" style="width:20px;height:20px;padding:0">c</button>'
+          turn.insertAdjacentHTML('beforeend', '<div><button id="copy" \(copyMark) style="width:20px;height:20px;padding:0">c</button>'
             + '<button id="share" style="width:20px;height:20px;padding:0">s</button></div>');
           return true; })()
         """)
