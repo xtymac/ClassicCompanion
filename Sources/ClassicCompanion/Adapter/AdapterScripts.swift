@@ -584,23 +584,40 @@ enum AdapterScripts {
         if (!answer || !answer.turn.isConnected || !answer.first.isConnected || mode === 'block') { ansBtn.style.display = 'none'; return; }
         const { turn, first, head } = answer;
         const r = turn.getBoundingClientRect();
-        // 这条回答自己的那排按钮：小标题后面最后一个“复制”。
+        // 这条回答自己的那排按钮（复制、分享……）：先按“复制”的 data-testid 找（小标题后面最后一个）；
+        // 找不到（2026-12-08 真实页面上就没找到）就按样子找：回答里不在正文、代码、表格里的小按钮，最靠下的那一行、至少两个。
+        const after = (el) => !head || (head.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+        let rects = [];
         let copy = null;
-        for (const c of turn.querySelectorAll('[data-testid="copy-turn-action-button"]')) {
-          if (c.getClientRects().length && (!head || (head.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING))) copy = c;
-        }
-        // 找不到那排按钮：放在这一轮的下面、和正文左边对齐。
-        let left = Math.max(2, first.getBoundingClientRect().left), top = r.bottom + 2;
+        for (const c of turn.querySelectorAll('[data-testid="copy-turn-action-button"]')) if (c.getClientRects().length && after(c)) copy = c;
         if (copy) {
           let row = copy.parentElement;
           for (let n = 0; n < 3 && row.parentElement && row.querySelectorAll('button').length < 2; n++) row = row.parentElement;
           const c = copy.getBoundingClientRect();
-          let right = c.right;
+          rects = [c];
           for (const b of row.querySelectorAll('button')) {
             const br = b.getBoundingClientRect();
-            if (br.width && Math.abs(br.top - c.top) < 12) right = Math.max(right, br.right);
+            if (br.width && Math.abs(br.top - c.top) < 12) rects.push(br);
           }
-          left = Math.min(right + 6, innerWidth - 30); top = c.top + (c.height - 24) / 2;
+        } else {
+          const small = [];
+          for (const b of turn.querySelectorAll('button')) {
+            if (!after(b) || b.closest(TEXT + ', pre, table') || b.closest(CODE) || b.closest(SKIP)) continue;
+            const br = b.getBoundingClientRect();
+            if (br.width && br.width <= 64 && br.height <= 44) small.push(br);
+          }
+          if (small.length) {
+            const lowest = Math.max(...small.map(x => x.top));
+            const row = small.filter(x => Math.abs(x.top - lowest) < 8);
+            if (row.length >= 2) rects = row;
+          }
+        }
+        // 找不到那排按钮：放在这一轮的下面、和正文左边对齐。
+        let left = Math.max(2, first.getBoundingClientRect().left), top = r.bottom + 2;
+        if (rects.length) {
+          // 放在这一排的最右边、同一行（不插进 ChatGPT 自己的那一排里，只是挨着它）。
+          left = Math.min(Math.max(...rects.map(x => x.right)) + 6, innerWidth - 30);
+          top = rects[0].top + (rects[0].height - 24) / 2;
         }
         // 那排按钮不在窗口里（回答很长）：按钮停在窗口里靠下的地方，不用滚到底才能点。
         if (top > innerHeight - 30) top = innerHeight - 150;
