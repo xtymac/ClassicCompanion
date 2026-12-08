@@ -309,14 +309,18 @@ final class AnswerReaderScriptTests: XCTestCase {
         (() => { const b = document.getElementById('cc-read-answer'), s = document.getElementById('share').getBoundingClientRect(), r = b.getBoundingClientRect();
           return [b.style.display, String(Math.round(r.left - s.right)), String(Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2) < 3), b.textContent]; })()
         """
-        _ = try await js(web, "document.getElementById('asked').dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); true")
+        // 鼠标在自己的提问上：按钮不跟着提问走，过一会儿留在最后一条回答那里（读完还能再点一次）。
+        _ = try await js(web, "document.getElementById('share').scrollIntoView({ block: 'center' }); document.getElementById('asked').dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); true")
+        try await Task.sleep(for: .milliseconds(900))
         var state = try await js(web, probe) as? [String]
-        XCTAssertEqual(state?.first, "none")
+        XCTAssertEqual(state, ["block", "6", "true", "▶"])
         _ = try await js(web, "document.getElementById('share').scrollIntoView({ block: 'center' }); document.getElementById('end').dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); true")
         state = try await js(web, probe) as? [String]
         XCTAssertEqual(state, ["block", "6", "true", "▶"])
         try await click(web, "#cc-read-answer")
         XCTAssertEqual(inbox.messages.first?["type"] as? String, "readerStart")
+        let eager = try await js(web, "document.getElementById('cc-read-answer').textContent") as? String
+        XCTAssertEqual(eager, "■")
         // 这一轮里没有标记的提问也在交出去的各段里，但从回答的第一段读起。
         XCTAssertEqual(inbox.messages.first?["index"] as? Int, 1)
         XCTAssertEqual(inbox.messages.first?["segments"] as? [String], ["a question without the bubble mark"] + Self.all)
