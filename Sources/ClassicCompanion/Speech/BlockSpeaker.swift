@@ -357,11 +357,11 @@ final class BlockSpeaker: NSObject {
         return keys.compactMap { found[$0] }.first
     }
 
-    /// 去掉不该念出来的 Markdown 标记：行首的 #、>、列表符号，以及 **、__、~~、`。换成等长的空格，字符位置不变。
+    /// 去掉不该念出来的 Markdown 标记：行首的 #、>、列表符号，以及 **、__、~~、`，还有方括号和花括号（用户 12-08：代码里的 [] 不用念）。换成等长的空格，字符位置不变。
     nonisolated static func speakable(_ text: String) -> String {
         let source = text as NSString
         let result = NSMutableString(string: text)
-        let patterns = ["(?m)^[ \\t]*#{1,6}(?=[ \\t])", "(?m)^[ \\t]*[-*+>](?=[ \\t])", "\\*\\*|__|~~|`+"]
+        let patterns = ["(?m)^[ \\t]*#{1,6}(?=[ \\t])", "(?m)^[ \\t]*[-*+>](?=[ \\t])", "\\*\\*|__|~~|`+", "[\\[\\]{}]"]
         for pattern in patterns {
             guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
             for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
