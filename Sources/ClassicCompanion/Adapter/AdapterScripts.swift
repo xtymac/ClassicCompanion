@@ -312,8 +312,9 @@ enum AdapterScripts {
         bar.style.left = own ? '50%' : 'auto';
         bar.style.right = own ? 'auto' : 'calc(50% - 32px)';
         bar.style.transform = own ? 'translateX(-50%)' : 'none';
-        // 平时淡一些，不挡正文（用户 12-08）；鼠标移上去或开着倍数列表时恢复。
-        bar.style.opacity = inside || listed ? '1' : '0.55';
+        // 平时略淡一些（用户 12-08：0.55 太淡，加回一些）；鼠标移上去或开着倍数列表时完全不透明。
+        bar.style.opacity = inside || listed ? '1' : '0.8';
+        bar.style.background = inside || listed ? 'rgb(60,60,67)' : 'rgba(60,60,67,.92)';
         bar.style.display = shown ? 'flex' : 'none';
       };
       bar.addEventListener('mouseenter', () => { inside = true; drawBar(); });

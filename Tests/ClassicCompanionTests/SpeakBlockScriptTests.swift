@@ -164,6 +164,7 @@ final class SpeakBlockScriptTests: XCTestCase {
         XCTAssertEqual(BlockSpeaker.speakable("use `npm run` now"), "use  npm run  now")
         XCTAssertEqual(BlockSpeaker.speakable("a - b * c, my_name, #1"), "a - b * c, my_name, #1")
         XCTAssertEqual(BlockSpeaker.speakable("## 标题").utf16.count, "## 标题".utf16.count)
+        XCTAssertEqual(BlockSpeaker.speakable("items[0] = {a: 1}"), "items 0  =  a: 1 ")
     }
 
     func testPartsKeepLinesTogetherUpTo400Characters() {
