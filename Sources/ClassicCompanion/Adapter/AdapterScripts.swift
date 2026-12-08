@@ -537,6 +537,8 @@ enum AdapterScripts {
         appPaused = !!(s && s.paused);
         where.textContent = mode && s.count > 1 ? (s.index + 1) + '/' + s.count : '';
         drawBar();
+        starting = 0;
+        if (!answer || !answer.first.isConnected) answer = lastAnswer();
         draw(); place(); placeAnswer();
       };
       // 应用告诉页面语音读到这一段的哪个词（位置按交给应用的文字算）。表格行、代码块没有逐词的位置，只标整段。
@@ -556,11 +558,23 @@ enum AdapterScripts {
       ansBtn.id = 'cc-read-answer';
       ansBtn.type = 'button';
       ansBtn.style.cssText = btn.style.cssText + 'width:24px;height:24px;border-radius:12px;font:11px/24px system-ui,sans-serif;';
-      let answer = null, answerTimer = 0;
+      let answer = null, answerTimer = 0, starting = 0;
       // 真实页面上一个 [data-turn-key] 里是一问一答（2026-11 实测），回答没有自己的容器可认；
       // 回答从隐藏的小标题 h4[data-conversation-role="assistant"] 后面开始。鼠标在这一段里才出按钮，从它后面第一段读起。
       // 返回 { turn, first, head }：first 是回答的第一段。认不出小标题时：这一轮里用户消息以外的都算回答。
       let answerCache = null;
+      const answerIn = (turn) => {
+        if (answerCache && answerCache.turn === turn && answerCache.first.isConnected && Date.now() - answerCache.at < 1000) return answerCache;
+        const head = turn.querySelector('h4[data-conversation-role="assistant"]');
+        let first = null;
+        for (const el of turn.querySelectorAll(TEXT + ', pre, table')) {
+          if (el.closest(SKIP) || !el.getClientRects().length) continue;
+          if (head && !(head.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+          first = el; break;
+        }
+        if (first) answerCache = { turn, first, head, at: Date.now() };
+        return first ? answerCache : null;
+      };
       const answerOf = (target) => {
         if (!(target instanceof Element) || target.closest('[data-user-message-bubble]')) return null;
         let turn = target.closest(TURN) || target.closest('.markdown');
@@ -568,19 +582,27 @@ enum AdapterScripts {
         for (let up = turn.parentElement && turn.parentElement.closest(TURN); up; up = up.parentElement && up.parentElement.closest(TURN)) turn = up;
         const head = turn.querySelector('h4[data-conversation-role="assistant"]');
         if (head && !(head.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)) return null;
-        if (answerCache && answerCache.turn === turn && answerCache.first.isConnected && Date.now() - answerCache.at < 1000) return answerCache;
-        let first = null;
-        for (const el of turn.querySelectorAll(TEXT + ', pre, table')) {
-          if (el.closest(SKIP) || !el.getClientRects().length) continue;
-          if (head && !(head.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
-          first = el; break;
+        return answerIn(turn);
+      };
+      // 鼠标不在任何回答上时，按钮留在最后一条回答那里（用户 12-08：读完按钮不见了，没法再读一次；官方那排按钮
+      // 在最后一条回答下面也是一直在的）。只认有“回答”小标题的那一轮。
+      const lastAnswer = () => {
+        const heads = document.querySelectorAll('main h4[data-conversation-role="assistant"]');
+        for (let i = heads.length - 1; i >= 0 && i >= heads.length - 3; i--) {
+          let turn = heads[i].closest(TURN);
+          if (!turn || !heads[i].getClientRects) continue;
+          for (let up = turn.parentElement && turn.parentElement.closest(TURN); up; up = up.parentElement && up.parentElement.closest(TURN)) turn = up;
+          if (!turn.getClientRects().length) continue;
+          const found = answerIn(turn);
+          if (found) return found;
         }
-        answerCache = first ? { turn, first, head, at: Date.now() } : null;
-        return answerCache;
+        return null;
       };
       const placeAnswer = () => {
-        ansBtn.textContent = mode === 'reader' ? '\\u25A0' : '\\u25B6';
-        ansBtn.setAttribute('aria-label', mode === 'reader' ? 'Stop reading' : 'Read this answer');
+        // 点了以后语音要过一会儿才开始、应用才回话：这段时间按钮先显示成停止，不让人觉得没点上。
+        const reading = mode === 'reader' || Date.now() - starting < 1500;
+        ansBtn.textContent = reading ? '\\u25A0' : '\\u25B6';
+        ansBtn.setAttribute('aria-label', reading ? 'Stop reading' : 'Read this answer');
         if (!answer || !answer.turn.isConnected || !answer.first.isConnected || mode === 'block') { ansBtn.style.display = 'none'; return; }
         const { turn, first, head } = answer;
         const r = turn.getBoundingClientRect();
@@ -628,8 +650,8 @@ enum AdapterScripts {
       ansBtn.addEventListener('mousedown', (e) => e.preventDefault());
       ansBtn.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation();
-        if (mode === 'reader') { post({ type: 'readerStop' }); return; }
-        if (answer && answer.first.isConnected && mode !== 'block') start(answer.first, 'text');
+        if (mode === 'reader' || Date.now() - starting < 1500) { starting = 0; post({ type: 'readerStop' }); placeAnswer(); return; }
+        if (answer && answer.first.isConnected && mode !== 'block' && start(answer.first, 'text')) { starting = Date.now(); placeAnswer(); }
       });
       let pointerX = -1, pointerY = -1, scrollFrame = 0;
       const onMove = (e) => {
@@ -638,7 +660,7 @@ enum AdapterScripts {
         const over = answerOf(e.target);
         clearTimeout(answerTimer);
         if (over) { answer = over; placeAnswer(); }
-        else answerTimer = setTimeout(() => { answer = null; placeAnswer(); }, 600);
+        else answerTimer = setTimeout(() => { answer = lastAnswer(); placeAnswer(); }, 600);
         if (e.target === btn) { clearTimeout(hideTimer); return; }
         const [el, k] = hoverFind(e.target);
         clearTimeout(hideTimer);
@@ -687,6 +709,7 @@ enum AdapterScripts {
               if (el) { block = el; kind = k; draw(); } else block = null;
             }
           }
+          if (!answer || !answer.first.isConnected) answer = lastAnswer();
           place(); placeAnswer();
         }, 30);
       };
@@ -700,6 +723,8 @@ enum AdapterScripts {
       window.addEventListener('resize', onScroll);
       document.documentElement.appendChild(btn);
       document.documentElement.appendChild(ansBtn);
+      // 页面刚打开、新回答出来时鼠标可能一直没动：隔一会儿看一眼最后一条回答。
+      const answerPoll = setInterval(() => { if (!answer || !answer.first.isConnected) { answer = lastAnswer(); placeAnswer(); } }, 1500);
       document.documentElement.appendChild(bar);
       window.__ccReaderState = state;
       window.__ccReaderWord = wordAt;
@@ -719,7 +744,7 @@ enum AdapterScripts {
         window.removeEventListener('resize', onScroll);
         clearTimeout(hideTimer);
         unmark();
-        clearTimeout(answerTimer);
+        clearTimeout(answerTimer); clearInterval(answerPoll);
         btn.remove(); bar.remove(); ansBtn.remove();
         if (style) style.remove();
         if (sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet);
