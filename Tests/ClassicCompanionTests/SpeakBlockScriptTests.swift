@@ -150,6 +150,20 @@ final class SpeakBlockScriptTests: XCTestCase {
         XCTAssertEqual(BlockSpeaker.siriVoiceID(among: voices, prefixes: BlockSpeaker.voicePrefixes(for: .english)), "com.apple.siri.natural.en-US-G")
         XCTAssertNil(BlockSpeaker.siriVoiceID(among: voices, prefixes: BlockSpeaker.voicePrefixes(for: .japanese)))
         XCTAssertEqual(BlockSpeaker.shortVoiceName("com.apple.siri.natural.Linfei"), "Siri Linfei")
+        let chosen: [Any] = ["cmn", ["voiceId": "com.apple.siri.natural.Linfei", "boundLanguage": "cmn"],
+                             "ja", ["voiceId": "com.apple.voice.premium.ja-JP.Kyoko"], "en", ["voiceId": ""]]
+        XCTAssertEqual(BlockSpeaker.chosenVoiceID(in: chosen, for: .simplifiedChinese), "com.apple.siri.natural.Linfei")
+        XCTAssertEqual(BlockSpeaker.chosenVoiceID(in: chosen, for: .traditionalChinese), "com.apple.siri.natural.Linfei")
+        XCTAssertEqual(BlockSpeaker.chosenVoiceID(in: chosen, for: .japanese), "com.apple.voice.premium.ja-JP.Kyoko")
+        XCTAssertNil(BlockSpeaker.chosenVoiceID(in: chosen, for: .english))
+        XCTAssertNil(BlockSpeaker.chosenVoiceID(in: [], for: .french))
+        // 标记符号不念：换成等长的空格。正文里的减号、乘号、下划线名字不动。
+        XCTAssertEqual(BlockSpeaker.speakable("## 注意事项"), "   注意事项")
+        XCTAssertEqual(BlockSpeaker.speakable("- React\n  - TypeScript"), "  React\n    TypeScript")
+        XCTAssertEqual(BlockSpeaker.speakable("**不要修改数据库**"), "  不要修改数据库  ")
+        XCTAssertEqual(BlockSpeaker.speakable("use `npm run` now"), "use  npm run  now")
+        XCTAssertEqual(BlockSpeaker.speakable("a - b * c, my_name, #1"), "a - b * c, my_name, #1")
+        XCTAssertEqual(BlockSpeaker.speakable("## 标题").utf16.count, "## 标题".utf16.count)
     }
 
     func testPartsKeepLinesTogetherUpTo400Characters() {

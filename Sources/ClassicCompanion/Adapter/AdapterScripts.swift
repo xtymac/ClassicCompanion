@@ -353,8 +353,23 @@ enum AdapterScripts {
         if (text && usable(text) && !text.closest(SKIP) && rootOf(text)[0]) return [text, 'text'];
         return [null, null];
       };
-      // 鼠标移上去只给代码块、表格出按钮。正文每一段都出按钮太碍事、容易误点（用户 12-07）：正文改成右键菜单“从这里朗读”。
-      const hoverFind = (target) => { const [el, k] = find(target); return k === 'block' ? [el, k] : [null, null]; };
+      // 鼠标移上去：代码块、表格、回答里的每一段正文都出按钮，都在这一块右边的外面、同一列（用户 12-08：
+      // 正文也要，但不要放在文字左边；12-07 嫌碍事的是贴在文字左边的那种）。正文的按钮：从这一段读到回答结束。
+      const hoverFind = (target) => find(target);
+      let columnCache = null;
+      const columnRight = (el) => {
+        const root = rootOf(el)[0];
+        if (!root) return null;
+        if (columnCache && columnCache.root === root && columnCache.ref.isConnected && Date.now() - columnCache.at < 1000) {
+          return columnCache.ref.getBoundingClientRect().right;
+        }
+        for (const ref of root.querySelectorAll('p, h1, h2, h3, h4, h5, h6')) {
+          if (ref.closest(SKIP) || ref.closest('table, pre, li, blockquote') || ref.closest(CODE) || !ref.getClientRects().length) continue;
+          columnCache = { root, ref, at: Date.now() };
+          return ref.getBoundingClientRect().right;
+        }
+        return null;
+      };
       const place = () => {
         const pinned = mode === 'block';
         if (!block || !block.isConnected) {
@@ -372,8 +387,12 @@ enum AdapterScripts {
         btn.style.width = btn.style.height = size + 'px';
         btn.style.lineHeight = size + 'px';
         btn.style.fontSize = '11px';
+        // 所有按钮在同一列：正文那一栏的右边外面。那一栏的右边看这条回答里第一段正文（不在表格、代码里的）；
+        // 找不到正文时用这一块自己的右边（比窗口宽、横向滚动时取看得见的那部分）。
         let right = Math.min(r.right, innerWidth - 8);
-        for (let p = block.parentElement, n = 0; p && n < 4; p = p.parentElement, n++) {
+        const column = columnRight(block);
+        if (column !== null) right = Math.min(column, innerWidth - 8);
+        else for (let p = block.parentElement, n = 0; p && n < 4; p = p.parentElement, n++) {
           if (getComputedStyle(p).overflowX !== 'visible') right = Math.min(right, p.getBoundingClientRect().right);
         }
         // 用户 12-07：按钮在这一块右边的外面，竖直方向对着这一块看得见的那一段居中（表格很长时跟着留在窗口里）。
