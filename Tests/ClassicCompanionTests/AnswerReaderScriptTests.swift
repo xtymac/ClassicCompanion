@@ -275,8 +275,14 @@ final class AnswerReaderScriptTests: XCTestCase {
     func testAnswerButtonSitsAfterTheActionRowAndReadsFromTheTop() async throws {
         let web = try await page()
         _ = try await js(web, """
-        (() => { const md = document.querySelector('.markdown'), turn = document.createElement('article');
-          md.replaceWith(turn); turn.appendChild(md);
+        (() => { const md = document.querySelector('.markdown'), turn = document.createElement('div');
+          turn.setAttribute('data-turn-key', 'k1');
+          md.replaceWith(turn);
+          turn.insertAdjacentHTML('beforeend', '<h4 class="sr-only" data-conversation-role="user">You said:</h4><div><p id="asked">a question without the bubble mark</p>'
+            + '<button data-testid="copy-turn-action-button" style="width:20px;height:20px;padding:0">c</button></div>'
+            + '<h4 class="sr-only" data-conversation-role="assistant">ChatGPT said:</h4>');
+          md.className = 'answer-body';
+          turn.appendChild(md);
           turn.insertAdjacentHTML('beforeend', '<div><button id="copy" data-testid="copy-turn-action-button" style="width:20px;height:20px;padding:0">c</button>'
             + '<button id="share" style="width:20px;height:20px;padding:0">s</button></div>');
           return true; })()
@@ -285,17 +291,18 @@ final class AnswerReaderScriptTests: XCTestCase {
         (() => { const b = document.getElementById('cc-read-answer'), s = document.getElementById('share').getBoundingClientRect(), r = b.getBoundingClientRect();
           return [b.style.display, String(Math.round(r.left - s.right)), String(Math.abs((r.top + r.bottom) / 2 - (s.top + s.bottom) / 2) < 3), b.textContent]; })()
         """
-        _ = try await js(web, "document.getElementById('mine').dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); true")
+        _ = try await js(web, "document.getElementById('asked').dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); true")
         var state = try await js(web, probe) as? [String]
         XCTAssertEqual(state?.first, "none")
-        _ = try await js(web, "document.getElementById('intro').dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); true")
+        _ = try await js(web, "document.getElementById('share').scrollIntoView({ block: 'center' }); document.getElementById('end').dispatchEvent(new MouseEvent('mousemove', { bubbles: true })); true")
         state = try await js(web, probe) as? [String]
         XCTAssertEqual(state, ["block", "6", "true", "▶"])
         try await click(web, "#cc-read-answer")
         XCTAssertEqual(inbox.messages.first?["type"] as? String, "readerStart")
-        XCTAssertEqual(inbox.messages.first?["index"] as? Int, 0)
-        XCTAssertEqual(inbox.messages.first?["segments"] as? [String], Self.all)
-        _ = try await js(web, "window.__ccReaderState({ mode: 'reader', index: 0, count: 9, paused: false, rate: '1\\u00D7' }); true")
+        // 这一轮里没有标记的提问也在交出去的各段里，但从回答的第一段读起。
+        XCTAssertEqual(inbox.messages.first?["index"] as? Int, 1)
+        XCTAssertEqual(inbox.messages.first?["segments"] as? [String], ["a question without the bubble mark"] + Self.all)
+        _ = try await js(web, "window.__ccReaderState({ mode: 'reader', index: 1, count: 10, paused: false, rate: '1\\u00D7' }); true")
         state = try await js(web, probe) as? [String]
         XCTAssertEqual(state?.last, "■")
         try await click(web, "#cc-read-answer")
