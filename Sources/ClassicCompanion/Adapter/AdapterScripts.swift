@@ -225,7 +225,7 @@ enum AdapterScripts {
       // 控制条的样式全部直接写在元素上，不依赖样式表。
       bar.style.cssText = 'position:fixed;z-index:2147483000;top:58px;left:50%;transform:translateX(-50%);display:none;align-items:center;'
         + 'gap:2px;padding:4px 8px;border-radius:18px;background:rgba(60,60,67,.92);color:#fff;font:13px/1 system-ui,sans-serif;'
-        + 'box-shadow:0 1px 6px rgba(0,0,0,.35);user-select:none;-webkit-user-select:none;';
+        + 'box-shadow:0 1px 6px rgba(0,0,0,.35);user-select:none;-webkit-user-select:none;transition:opacity .15s;';
       const BAR_BUTTON = 'all:unset;cursor:pointer;min-width:28px;height:26px;padding:0 4px;border-radius:13px;text-align:center;'
         + 'color:#fff;font:13px/26px system-ui,sans-serif;';
       const barButton = (parent, id, glyph, label, action) => {
@@ -312,6 +312,8 @@ enum AdapterScripts {
         bar.style.left = own ? '50%' : 'auto';
         bar.style.right = own ? 'auto' : 'calc(50% - 32px)';
         bar.style.transform = own ? 'translateX(-50%)' : 'none';
+        // 平时淡一些，不挡正文（用户 12-08）；鼠标移上去或开着倍数列表时恢复。
+        bar.style.opacity = inside || listed ? '1' : '0.55';
         bar.style.display = shown ? 'flex' : 'none';
       };
       bar.addEventListener('mouseenter', () => { inside = true; drawBar(); });
