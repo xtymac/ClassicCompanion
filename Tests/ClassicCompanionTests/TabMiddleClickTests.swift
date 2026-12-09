@@ -238,8 +238,15 @@ final class TabMiddleClickTests: XCTestCase {
 
         model.update(items: [TabBarModel.Item(id: ids[0], title: long, isSelected: true),
                              TabBarModel.Item(id: ids[1], title: nil, isSelected: false)], newTabButton: button)
-        XCTAssertEqual(host.tabRects().count, 2)
-        XCTAssertEqual(host.toolTip(at: NSPoint(x: host.tabRects()[0].midX, y: host.tabRects()[0].midY)), long)
+        // 登记的区域在主线程下一轮跟着重建（不只是 tabRects() 读到新模型）：等它变成两块，和新的排版一样。
+        let deadline = Date().addingTimeInterval(2)
+        while host.registeredToolTipRects.count != 2, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        let two = host.tabRects()
+        XCTAssertEqual(two.count, 2)
+        XCTAssertEqual(host.registeredToolTipRects, two)
+        XCTAssertEqual(host.toolTip(at: NSPoint(x: two[0].midX, y: two[0].midY)), long)
     }
 }
 
