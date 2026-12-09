@@ -80,6 +80,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         // 放在最前面：要在 Sparkle 启动、网页加载、窗口显示写入设置之前判断（DockIconRefresh.earlierVersionKeys）。
         let launch = DockIconRefresh.recordLaunch(defaults: .standard, build: AppInfo.current.build)
         NSApp.setActivationPolicy(.regular)
+        // 悬停提示（标签的完整标题、顶部按钮的说明）鼠标一到就出：用户要实时，0.3 秒也嫌慢（2026-12-08）。
+        // 10 毫秒而不是 0：0 有时被当成没设、回到系统默认约 1 秒。只登记默认值：用户自己用 defaults 改过的照旧。
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 10])
         diagnostics.log("app", "启动 构建 \(Self.build)")
         if case .updated(let from) = launch {
             let icon = DockIconRefresh.bundleIcon()

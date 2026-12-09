@@ -201,7 +201,48 @@ final class TabMiddleClickTests: XCTestCase {
             XCTAssertNil(host.tab(at: NSPoint(x: right + 1, y: title.midY)))
         }
     }
+    /// 悬停提示（TabBarHost）：每个标签一块提示区域，和点中的位置一致；提示文字是完整标题，没有标题时是“新聊天”，
+    /// 间距和边距上没有提示；标签数变了，区域跟着变。
+    func testHoverShowsTheFullTitle() throws {
+        let name = "TabMiddleClickTests-\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let appearance = PageAppearance(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
+        var list = TabList(capacity: TabList.testCapacity)
+        var ids = [list.selected]
+        for _ in 0..<2 {
+            guard case .added(let id) = list.append(select: false) else { return XCTFail("加不进去") }
+            ids.append(id)
+        }
+        let long = "一个很长很长的对话标题，标签上肯定放不下，要靠悬停提示看全"
+        let titles: [String?] = [long, nil, "Apple Developer Program"]
+        let button = TabBarRules.NewTabButton(dimmed: false, clickable: true, explainsLimit: false)
+        let model = TabBarModel()
+        model.update(items: zip(ids, titles).enumerated().map { TabBarModel.Item(id: $1.0, title: $1.1, isSelected: $0 == 0) },
+                     newTabButton: button)
+        let host = TabBarHost(rootView: TabBarView(model: model, appearance: appearance))
+        // 和窗口里一样先是高 0（藏着），再改成标签栏的高度：区域跟着大小重建。
+        host.frame = NSRect(x: 0, y: 0, width: 480, height: 0)
+        host.layoutSubtreeIfNeeded()
+        host.setFrameSize(NSSize(width: 480, height: TabBarView.height))
+        XCTAssertEqual(host.registeredToolTipRects, host.tabRects())
+        let rects = host.tabRects()
+        XCTAssertEqual(rects.count, 3)
+        for (index, rect) in rects.enumerated() {
+            let middle = NSPoint(x: rect.midX, y: rect.midY)
+            XCTAssertEqual(host.tab(at: middle), ids[index])
+            XCTAssertEqual(host.view(host, stringForToolTip: 0, point: middle, userData: nil),
+                           titles[index] ?? L10n.string("tabs.untitled"))
+            XCTAssertNil(host.toolTip(at: NSPoint(x: rect.maxX + TabBarRules.gap / 2, y: rect.midY)))
+        }
+        XCTAssertNil(host.toolTip(at: NSPoint(x: TabBarRules.sideMargin / 2, y: rects[0].midY)))
+
+        model.update(items: [TabBarModel.Item(id: ids[0], title: long, isSelected: true),
+                             TabBarModel.Item(id: ids[1], title: nil, isSelected: false)], newTabButton: button)
+        XCTAssertEqual(host.tabRects().count, 2)
+        XCTAssertEqual(host.toolTip(at: NSPoint(x: host.tabRects()[0].midX, y: host.tabRects()[0].midY)), long)
+    }
 }
+
 
 @MainActor
 private final class MiddleClickFramesBox {
