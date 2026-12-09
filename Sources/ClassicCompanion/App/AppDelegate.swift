@@ -483,6 +483,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                          keyEquivalent: HistoryNavigation.menuKey(.forward))
         fileMenu.addItem(withTitle: t("menu.reload"), action: #selector(AppDelegate.reloadPage), keyEquivalent: "r")
         fileMenu.addItem(withTitle: t("menu.restartAudio"), action: #selector(AppDelegate.restartAudio), keyEquivalent: "")
+        // 官方朗读的速度（用户 12-07）：对正在播的朗读马上生效，之后的朗读也用它。
+        let speedItem = fileMenu.addItem(withTitle: t("menu.readAloudSpeed"), action: nil, keyEquivalent: "")
+        let speedMenu = NSMenu(title: t("menu.readAloudSpeed"))
+        for rate in WebRuntime.readAloudRates {
+            let item = speedMenu.addItem(withTitle: WebRuntime.readAloudRateTitle(rate), action: #selector(AppDelegate.setReadAloudSpeed(_:)), keyEquivalent: "")
+            item.representedObject = rate
+        }
+        speedItem.submenu = speedMenu
         let closeWindow = fileMenu.addItem(withTitle: t("menu.closeWindow"), action: #selector(NSWindow.performClose(_:)),
                                            keyEquivalent: "w")
         // 多个标签页、聊天窗口在前面时代替上一项（TabMenuRules）。快捷键（⌘W、⇧⌘W）那时由 TabMenus 加上：同一个快捷键
@@ -609,6 +617,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     /// 朗读没有声音时手动用（issue #16）。找不到媒体进程时响一声，窗口和页面不动。
     /// 媒体进程是全应用的网页视图共用的一个（推断：WebKit 的 GPU 进程每个应用一个），所以从按下这一刻选中的标签页找它；
     /// 结束以后所有标签页正在放的声音都会停。
+    @objc private func setReadAloudSpeed(_ sender: NSMenuItem) {
+        guard let rate = sender.representedObject as? Double else { return }
+        WebRuntime.readAloudRate = rate
+        diagnostics.log("media", "朗读速度：\(WebRuntime.readAloudRateTitle(rate))")
+    }
     @objc private func restartAudio() { if !chatTabs.selected.runtime.restartMediaProcess() { NSSound.beep() } }
     /// 菜单作用于 key 窗口：聊天窗口在前面时是它的页面，登录弹窗等窗口在前面时没有目标（菜单项是灰的）。
     @objc private func historyBack() { goInHistory(.back, source: "菜单") }
@@ -626,6 +639,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     /// 没有更新配置的构建里灰掉。“后退”“前进”跟随 key 窗口那一页的 canGoBack / canGoForward，
     /// 登录弹窗等其他窗口在前面时灰掉。其余菜单项照旧可用。
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(setReadAloudSpeed(_:)) {
+            menuItem.state = (menuItem.representedObject as? Double) == WebRuntime.readAloudRate ? .on : .off
+            return true
+        }
         if let direction = Self.historyDirection(of: menuItem.action) {
             return HistoryNavigation.isAvailable(direction, on: historyPage())
         }

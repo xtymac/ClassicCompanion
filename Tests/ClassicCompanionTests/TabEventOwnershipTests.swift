@@ -946,6 +946,30 @@ final class TabEventOwnershipTests: XCTestCase {
 
     // MARK: 14. 设置：每个标签页都改
 
+    /// 网页增强开着时重装脚本（比如换了“Esc 隐藏窗口”）：朗读的脚本留着不动，控制条、高亮、正在读的状态都不丢；
+    /// 关掉网页增强才拿掉，这一页应用自己的朗读一起停。
+    func testReapplyingScriptsKeepsTheReaderUntilEnhancementsGoOff() async throws {
+        let rig = makeRig()
+        let web = rig.b.runtime.webView
+        let probe = "[typeof window.__ccRemoveSpeakBlock, String(window.__ccRemoveSpeakBlock && window.__ccRemoveSpeakBlock.kept)]"
+        func read() async throws -> [String] { try await web.evaluateJavaScript(probe, in: nil, contentWorld: .defaultClient) as? [String] ?? [] }
+        rig.settings.webEnhancements = true
+        rig.tabs.applyEnhancementScripts()
+        _ = try await web.evaluateJavaScript("window.__ccRemoveSpeakBlock.kept = 1; true", in: nil, contentWorld: .defaultClient)
+        rig.tabs.applyEnhancementScripts()
+        let kept = try await read()
+        XCTAssertEqual(kept, ["function", "1"])
+        let speaker = BlockSpeaker.shared
+        speaker.volume = 0
+        defer { speaker.stop(); speaker.volume = 1 }
+        speaker.read(["One two three four five six seven eight nine ten."], from: 0, for: web)
+        rig.settings.webEnhancements = false
+        rig.tabs.applyEnhancementScripts()
+        let gone = try await read()
+        XCTAssertEqual(gone.first, "undefined")
+        XCTAssertFalse(speaker.isReading(for: web))
+    }
+
     /// 页面缩放、网页无障碍、网页增强脚本、弹窗标题：两个标签页的网页视图都改，A 不显示也一样。
     func testSettingsReachEveryTab() {
         let rig = makeRig()
@@ -962,16 +986,16 @@ final class TabEventOwnershipTests: XCTestCase {
         XCTAssertTrue(a.runtime.webView.blockAccessibility)
 
         let scripts = { (tab: ChatTab) in tab.runtime.webView.configuration.userContentController.userScripts.count }
-        XCTAssertEqual(scripts(b), 7)
-        XCTAssertEqual(scripts(a), 7)
+        XCTAssertEqual(scripts(b), 8)
+        XCTAssertEqual(scripts(a), 8)
         rig.settings.webEnhancements = false
         rig.tabs.applyEnhancementScripts()
         XCTAssertEqual(scripts(b), 0)
         XCTAssertEqual(scripts(a), 0)
         rig.settings.webEnhancements = true
         rig.tabs.applyEnhancementScripts()
-        XCTAssertEqual(scripts(b), 7)
-        XCTAssertEqual(scripts(a), 7)
+        XCTAssertEqual(scripts(b), 8)
+        XCTAssertEqual(scripts(a), 8)
 
         let popups = [b, a].map { tab -> NSWindow in
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled],
