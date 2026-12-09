@@ -1,17 +1,18 @@
 import AppKit
+import Combine
 import SwiftUI
 import CompanionCore
 
 /// 标签栏（阶段 4，最小的一版）：顶部一条下面的一行，多于一个标签页时显示（ChatWindowController.setTabBarVisible(_:)）。
 /// 32 点高，页面底色，没有分隔线。标签一样宽（TabBarRules.tabWidth）；每个标签都是一块胶囊（像 Safari）：
 /// 都有一圈细边，不选中的底很淡，鼠标在上面时深一点，选中的明显更深（TabBarView.capsuleLook）。
-/// 标题 12 点、一行、放不下在末尾截断；没有标题时是本地化的“新聊天”（tabs.untitled）。
+/// 标题 12 点、一行、放不下在末尾截断；没有标题时是本地化的“新聊天”（tabs.untitled）。鼠标停在标签上时用系统提示显示完整标题（TabBarHost 的提示区域）。
 /// 每个标签右边的 × 一直占着位置，只用透明度显隐（鼠标在这个标签上或它是选中的时显示），所以标题不会跟着跳。
 /// 鼠标在 × 上时它后面有一个圆底、× 变深（画在 × 那一块里面，不改排版）。
 /// 末尾是 ＋，置灰（到上限等，TabBarRules.newTabButton(in:)）时明显变淡；能不能新增在点的那一刻由 ChatTabs 再看。
 /// 只读模型（TabBarModel），点按交给模型上的回调（ChatTabs 接上），这里不做决定。
 /// 中键点标签关掉它，在宿主视图里做（TabBarHost）。
-/// 不做：悬停提示文字、拖动、右键菜单、换顺序。
+/// 不做：拖动、右键菜单、换顺序。
 /// 不拿键盘焦点：按钮都不可聚焦，宿主视图（TabBarHost）不当第一响应者，网页里的输入框一直留着焦点。
 /// 标题是对话内容：这里只显示（读屏也读得到），不写日志。
 struct TabBarView: View {
@@ -160,8 +161,78 @@ private struct TitleFrames: PreferenceKey {
 /// 和浏览器一样。按下、拖动、松开都不交给 SwiftUI（标签上的按钮不会因为中键被点）。＋、空白处：什么都不做。
 /// 别的键照常交给 SwiftUI。只有落在标签栏上的事件到这里：网页里的中键不经过这里；侧键（3、4）在窗口的事件监视里就被拿走了
 /// （ChatWindowController.handleHistoryMouse，只管 3、4）。
-final class TabBarHost: NSHostingView<TabBarView> {
+///
+/// 悬停提示：鼠标停在一个标签的胶囊上时，系统提示显示它的完整标题（标签上放不下时被截断）。用 AppKit 自己的提示区域
+/// （addToolTip(_:owner:userData:)，每个标签一块，位置照 tab(at:) 的同一套排版），不用 SwiftUI 的 .help（在这个窗口里不出现，2026-12-07 实测）。
+/// 提示文字在要显示的那一刻才问（view(_:stringForToolTip:point:userData:)），标题变了不用重建；大小、排版或标签数变了重建区域。
+final class TabBarHost: NSHostingView<TabBarView>, NSViewToolTipOwner {
     override var acceptsFirstResponder: Bool { false }
+
+    /// 这里加的提示区域（只删自己加的，不碰 SwiftUI 可能加的）。
+    private var toolTipTags: [NSView.ToolTipTag] = []
+    /// 上次建提示区域时的大小和标签数，没变就不重建。
+    private var toolTipLayout: (size: NSSize, count: Int)?
+    private var itemsWatch: AnyCancellable?
+    /// 现在登记着的提示区域（测试看它跟着大小变）。
+    private(set) var registeredToolTipRects: [NSRect] = []
+
+    required init(rootView: TabBarView) {
+        super.init(rootView: rootView)
+        itemsWatch = rootView.model.$items
+            .map(\.count)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshToolTips() }
+            }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        super.layout()
+        refreshToolTips()
+    }
+
+    /// 标签栏开始藏着、高 0，多于一个标签页时才改高度：大小变了也要重建，不然提示区域停在高 0 时的位置（2026-12-08 实测，
+    /// 要等标签数变了才出提示）。
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        refreshToolTips()
+    }
+
+    /// 每个标签的胶囊一块提示区域（本视图的坐标）。
+    func tabRects() -> [NSRect] {
+        let count = rootView.model.items.count
+        let width = TabBarRules.tabWidth(availableWidth: bounds.width, tabCount: count)
+        guard width > 0 else { return [] }
+        let y = bounds.midY - TabBarView.capsuleHeight / 2
+        return (0..<count).map { index in
+            NSRect(x: TabBarRules.sideMargin + Double(index) * (width + TabBarRules.gap), y: y,
+                   width: width, height: TabBarView.capsuleHeight)
+        }
+    }
+
+    private func refreshToolTips() {
+        let count = rootView.model.items.count
+        if let last = toolTipLayout, last.size == bounds.size, last.count == count { return }
+        toolTipLayout = (bounds.size, count)
+        toolTipTags.forEach(removeToolTip)
+        registeredToolTipRects = tabRects()
+        toolTipTags = registeredToolTipRects.map { addToolTip($0, owner: self, userData: nil) }
+    }
+
+    /// 提示文字：这一点落在哪个标签上，就是它的完整标题；没有标题时是“新聊天”。
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint,
+              userData data: UnsafeMutableRawPointer?) -> String {
+        toolTip(at: point) ?? ""
+    }
+
+    func toolTip(at point: NSPoint) -> String? {
+        guard let id = tab(at: point), let item = rootView.model.items.first(where: { $0.id == id }) else { return nil }
+        return item.title ?? L10n.string("tabs.untitled")
+    }
 
     /// 中键在哪个标签上按下的（还没松开）。
     private var middlePressed: TabID?
