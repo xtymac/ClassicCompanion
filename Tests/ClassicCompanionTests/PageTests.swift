@@ -424,6 +424,53 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(removed, [100, 100, 100])
     }
 
+    /// 用户 2026-12-09：长草稿不打字时缩回网页自己的高度；光标回来、按键或点一下再变高。
+    func testTheTallComposerRestsWhileTheUserIsNotTyping() async throws {
+        let web = try await page("""
+            <html><body style="margin:0"><main><div id="thread" style="height:200px">thread</div>
+            <div data-turn-key="t1"><form><div id="edit" role="presentation" style="max-height:100px;overflow-y:auto">
+            <div id="e" contenteditable="true" role="textbox" style="height:900px">x</div></div></form></div>
+            <form data-chatgpt-composer><div id="box" role="presentation" style="max-height:100px;overflow-y:auto">
+            <div id="f" contenteditable="true" role="textbox" style="height:900px">x</div></div></form>
+            <input id="other"></main></body></html>
+            """)
+        let height = "document.getElementById('box').clientHeight"
+        let wheel = { (id: String) in
+            "document.getElementById('\(id)').dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true })); 0"
+        }
+        _ = try await js(web, AdapterScripts.escapeUserScript + "\n0")
+        _ = try await js(web, "document.getElementById('e').focus(); document.getElementById('f').focus(); 0")
+        let first = try await js(web, height) as? Int
+        let grown = try XCTUnwrap(first)
+        XCTAssertGreaterThan(grown, 300)
+        // 在输入框里滚动不缩。
+        _ = try await js(web, wheel("f"))
+        let inside = try await js(web, height) as? Int
+        XCTAssertEqual(inside, grown)
+        // 在对话上滚动：缩回网页的上限，光标还在输入框里；消息编辑框不受影响。
+        _ = try await js(web, wheel("thread"))
+        let reading = try await js(web, height) as? Int
+        XCTAssertEqual(reading, 100)
+        let edit = try await js(web, "document.getElementById('edit').clientHeight") as? Int
+        XCTAssertEqual(edit, 260)
+        // 按键、点一下都再变高。
+        _ = try await js(web, "document.getElementById('f').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); 0")
+        let typed = try await js(web, height) as? Int
+        XCTAssertEqual(typed, grown)
+        _ = try await js(web, wheel("thread"))
+        _ = try await js(web, "document.getElementById('f').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); 0")
+        let clicked = try await js(web, height) as? Int
+        XCTAssertEqual(clicked, grown)
+        // 光标离开输入框就缩，回来再变高。
+        _ = try await js(web, "document.getElementById('other').focus(); 0")
+        let away = try await js(web, height) as? Int
+        XCTAssertEqual(away, 100)
+        _ = try await js(web, "document.getElementById('f').focus(); 0")
+        let back = try await js(web, height) as? Int
+        XCTAssertEqual(back, grown)
+        _ = try await js(web, "window.__ccRemoveEscape(); 0")
+    }
+
     /// 用户 2026-12-04：点了网页自己的展开 / 收起按钮（底部输入框里唯一带 aria-pressed 的按钮）后，高度交给网页；
     /// 按钮消失（文字发出去）后，下一段长文字再按 70% 自动变高。
     func testTheComposerSizeButtonHandsTheHeightBackToThePage() async throws {

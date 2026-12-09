@@ -913,6 +913,17 @@ enum AdapterScripts {
           v ? box.style.setProperty('max-height', v, p) : box.style.removeProperty('max-height');
         });
       };
+      // 用户 2026-12-09：长草稿一直占着 70% 太大，不打字时缩小。光标离开底部输入框、或在输入框外面滚动（去读对话）时
+      // 把上限还给网页（约 8 行，草稿在里面滚动）；光标回来、打字、在输入框里按键或点一下再放到 70%。
+      const restComposer = () => grown.forEach(([v, p], box) => {
+        if (box.closest('[data-turn-key]')) return;
+        grown.delete(box);
+        v ? box.style.setProperty('max-height', v, p) : box.style.removeProperty('max-height');
+      });
+      const composerWheel = e => {
+        if (grown.size && !(e.target instanceof Element && e.target.closest('form[data-chatgpt-composer]'))) restComposer();
+      };
+      const composerTouched = e => growComposer(e.target);
       // 网页换掉那一层（单行变多行）时光标还在里面、不会再报 focusin：打字时再看一次。
       // 粘贴是网页自己处理的，不报 input（用户 12-02：粘贴后要再点一下才变高）：粘贴后等它放进去再看两次。
       const composerInput = e => {
@@ -923,6 +934,7 @@ enum AdapterScripts {
         near.focus = e.type === 'focusin' && isEditField(e.target);
         if (near.focus) grow(e.target);
         else if (e.type === 'focusin') growComposer(e.target);
+        else if (kind(e.target) === 'composer' && !(e.relatedTarget instanceof Element && kind(e.relatedTarget) === 'composer')) restComposer();
         watchWheel();
       };
       const editHover = e => {
@@ -974,6 +986,8 @@ enum AdapterScripts {
         [window, 'focusin', editFocus, true], [window, 'focusout', editFocus, true],
         [window, 'mouseover', editHover, true], [window, 'click', focusNewEdit, true], [window, 'pointerdown', composerSizeButton, true], [window, 'click', composerSizeButton, true],
         [window, 'input', composerInput, true], [window, 'paste', composerInput, true],
+        [window, 'keydown', composerTouched, true], [window, 'pointerdown', composerTouched, true],
+        [window, 'wheel', composerWheel, { capture: true, passive: true }],
         [window, 'compositionstart', composition, true], [window, 'compositionend', composition, true],
         [window, 'resize', resized, false], [window, 'focusin', focusMove, true], [window, 'focusout', focusMove, true],
         [document, 'visibilitychange', visibility, false], [document, 'selectionchange', selectionMoved, false],
