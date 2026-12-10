@@ -830,6 +830,17 @@ extension WebRuntime: WKNavigationDelegate {
             if webView === self.webView, kind == .auth {
                 log("nav", "认证跳转：\(Redactor.describe(url))")
             }
+            // Google 登录请求没有说要不要选账号：补上 prompt=select_account 再加载（这一页或它的登录弹窗里都一样）。
+            // 不补的话，应用里已经登录着一个 Google 账号时 Google 不问就用它继续，换不了账号。只改 GET；改过的地址带着
+            // prompt，再到这里时不会再改。
+            let method = navigationAction.request.httpMethod?.uppercased() ?? "GET"
+            if kind == .auth, method == "GET", let asking = NavigationPolicy.googleSignInAskingForAccount(url) {
+                log("nav", "Google 登录：加上选择账号再加载")
+                var request = navigationAction.request
+                request.url = asking
+                webView.load(request)
+                return (.cancel, preferences)
+            }
             return (.allow, preferences)
         case .external:
             if let url { openExternally(url, from: webView) }
