@@ -63,6 +63,21 @@ public enum NavigationPolicy {
         return tld.allSatisfy { part in (2...3).contains(part.count) && part.allSatisfy { $0.isASCII && $0.isLetter } }
     }
 
+    /// Google 登录请求（accounts.google.com 的 /o/oauth2/auth、/o/oauth2/v2/auth，带 client_id）没有 prompt 参数时，
+    /// 返回补上 prompt=select_account 的地址；别的都是 nil（不改）。
+    /// 应用里已经登录着一个 Google 账号时，没有这个参数 Google 不问就用它继续，用户换不了账号（用户 12-10 反馈）。
+    /// 只在查询串末尾加一段，原来的参数和编码一个字不动；已经有 prompt（不管什么值）的不改，所以改过的地址不会再改一遍。
+    public static func googleSignInAskingForAccount(_ url: URL?) -> URL? {
+        guard let url, url.scheme?.lowercased() == "https", url.host?.lowercased() == "accounts.google.com",
+              url.path == "/o/oauth2/auth" || url.path == "/o/oauth2/v2/auth",
+              var comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let query = comps.percentEncodedQuery, let items = comps.queryItems,
+              items.contains(where: { $0.name == "client_id" }),
+              !items.contains(where: { $0.name.lowercased() == "prompt" }) else { return nil }
+        comps.percentEncodedQuery = query + "&prompt=select_account"
+        return comps.url
+    }
+
     /// 是否为主站首页（新对话页，路径 / 或空），https、主站域名。query 和 fragment 不看。标签栏显示“新聊天”用（TabBarRules）。
     public static func isNewChatPage(_ url: URL?) -> Bool {
         guard let url, url.scheme?.lowercased() == "https",
