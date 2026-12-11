@@ -889,8 +889,9 @@ enum AdapterScripts {
         if (!box || grown.has(box) || box.closest('[data-turn-key]')) return;
         // 用户点过网页自己的展开 / 收起按钮：高度交给网页，直到这个按钮消失（文字发出去或删到一屏放得下）。
         // 记在页面上而不是这一层上：网页展开、收起或重新聚焦时可能换掉这一层，换了也不能再放大。
+        // 只管当时那个对话的草稿：在页面里换到别的对话后，那边的草稿用户没调过，照常自动变高。
         if (sizedByUser) {
-          if (f.closest('form')?.querySelector(SIZE_BUTTON)) return;
+          if (sizedPath === location.pathname && f.closest('form')?.querySelector(SIZE_BUTTON)) return;
           sizedByUser = false;
         }
         grown.set(box, [box.style.getPropertyValue('max-height'), box.style.getPropertyPriority('max-height')]);
@@ -902,11 +903,12 @@ enum AdapterScripts {
       // 点了这个按钮就把我们的上限拿掉，网页的展开、收起照常生效；按钮消失后（新的一段文字）再按 70% 自动变高。
       const SIZE_BUTTON = 'button[aria-pressed]';
       // 按下时就交还（不等 click：网页可能在按下时就重画按钮，click 落不到它上面）；click 再来一次也无妨。
-      let sizedByUser = false;
+      let sizedByUser = false, sizedPath = '';
       const composerSizeButton = e => {
         const form = e.target instanceof Element && e.target.closest(SIZE_BUTTON)?.closest('form[data-chatgpt-composer]');
         if (!form) return;
         sizedByUser = true;
+        sizedPath = location.pathname;
         grown.forEach(([v, p], box) => {
           if (box.isConnected && !form.contains(box)) return;
           grown.delete(box);
@@ -915,20 +917,32 @@ enum AdapterScripts {
       };
       // 用户 2026-12-09：长草稿一直占着 70% 太大，不打字时缩小。光标离开底部输入框、或在输入框外面滚动（去读对话）时
       // 把上限还给网页（约 8 行，草稿在里面滚动）；光标回来、打字、在输入框里按键或点一下再放到 70%。
-      const restComposer = () => grown.forEach(([v, p], box) => {
-        if (box.closest('[data-turn-key]')) return;
-        grown.delete(box);
-        v ? box.style.setProperty('max-height', v, p) : box.style.removeProperty('max-height');
-      });
+      // 缩小时把粘贴后还没跑的再看一次也取消：不然光标还在输入框里，它会把刚缩小的又放大。
+      const pasteTimers = [];
+      const restComposer = () => {
+        pasteTimers.splice(0).forEach(clearTimeout);
+        grown.forEach(([v, p], box) => {
+          if (box.closest('[data-turn-key]')) return;
+          grown.delete(box);
+          v ? box.style.setProperty('max-height', v, p) : box.style.removeProperty('max-height');
+        });
+      };
+      // 输入框里面还是外面，和变高用同一套识别（kind 认的那个输入框所在的表单；没有表单就看它那一层）。
+      const inComposerArea = t => {
+        const input = pick(CAND.input);
+        const area = input && (input.closest('form') || input.closest('[role="presentation"]') || input);
+        return !!area && t instanceof Node && area.contains(t);
+      };
       const composerWheel = e => {
-        if (grown.size && !(e.target instanceof Element && e.target.closest('form[data-chatgpt-composer]'))) restComposer();
+        if ((grown.size || pasteTimers.length) && !inComposerArea(e.target)) restComposer();
       };
       const composerTouched = e => growComposer(e.target);
       // 网页换掉那一层（单行变多行）时光标还在里面、不会再报 focusin：打字时再看一次。
       // 粘贴是网页自己处理的，不报 input（用户 12-02：粘贴后要再点一下才变高）：粘贴后等它放进去再看两次。
       const composerInput = e => {
         if (e.type !== 'paste') return growComposer(e.target);
-        for (const delay of [60, 400]) growTimers.push([clearTimeout, setTimeout(() => growComposer(document.activeElement), delay)]);
+        pasteTimers.splice(0).forEach(clearTimeout);
+        for (const delay of [60, 400]) pasteTimers.push(setTimeout(() => growComposer(document.activeElement), delay));
       };
       const editFocus = e => {
         near.focus = e.type === 'focusin' && isEditField(e.target);
@@ -1120,6 +1134,7 @@ enum AdapterScripts {
         grown.forEach(([v, p], box) => v ? box.style.setProperty('max-height', v, p) : box.style.removeProperty('max-height'));
         grown.clear();
         growTimers.splice(0).forEach(([cancel, id]) => cancel(id));
+        pasteTimers.splice(0).forEach(clearTimeout);
         delete window.__ccReadingHold;
         clearTimeout(resizeTimer);
         delete window.__ccRemoveEscape;
