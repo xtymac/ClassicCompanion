@@ -6,6 +6,85 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Classic Companion</title>
         <item>
+            <title>0.1.0-beta.8</title>
+            <pubDate>Fri, 11 Dec 2026 14:16:27 +0900</pubDate>
+            <sparkle:channel>beta</sparkle:channel>
+            <sparkle:version>20261211.1414</sparkle:version>
+            <sparkle:shortVersionString>0.1.0-beta.8</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description><![CDATA[<section lang="en">
+<h3>What’s new</h3>
+<ul>
+<li><b>The input box moves out of the way while you read</b>: after 1 second without scrolling, typing or clicking, the input box at the bottom slides out of the window. It comes back when you move the pointer to the bottom of the window or type. It stays in place at the end of a chat, while it holds a draft, and while an answer is being written. This needs web enhancements to be on (Settings → Advanced).</li>
+<li><b>Double-click the top bar to go up one size</b>: the Quick window becomes the Full window, the Full window fills the screen, and another double-click returns to the Full window. To go back to the Quick window, use the button at the top right or ⌃⌘F.</li>
+<li><b>Code blocks at the body text size</b>: code in an answer is now as large as the text around it. This also needs web enhancements to be on.</li>
+<li><b>Full tab titles on hover</b>: hold the pointer over a tab to see its full title at once.</li>
+</ul>
+<h3>Improvements</h3>
+<ul>
+<li>Switching tabs is smoother: tabs loaded in the background are laid out before you switch to them, also for the other window size.</li>
+<li>In the update window, “Download and Install” can be clicked at once. Only the Return key waits for the first second.</li>
+<li>The play key handling applies only to Read Aloud; other audio on the page is left alone.</li>
+<li>Privacy: while “Reopen the last visited chat at launch” is off, the app no longer stores chat addresses or open tabs. The diagnostics report no longer names other apps or displays.</li>
+</ul>
+<p>Known issues: see the Beta Notes.</p>
+</section>
+<section lang="ja">
+<h3>新機能</h3>
+<ul>
+<li><b>読んでいる間は入力欄が隠れます</b>：スクロール、入力、クリックのいずれもしないまま 1 秒たつと、下の入力欄がウインドウの下へ隠れます。ポインタをウインドウの下端へ動かすか、文字を入力すると戻ります。チャットのいちばん下にいるとき、下書きがあるとき、回答を生成しているときは隠れません。Web 補助機能がオンのとき（設定 → 詳細）に動作します。</li>
+<li><b>上部のバーをダブルクリックすると 1 段階大きく</b>：クイックウインドウはフルウインドウになり、フルウインドウは画面いっぱいに広がり、もう一度ダブルクリックするとフルウインドウに戻ります。クイックウインドウに戻すには、右上のボタンか ⌃⌘F を使います。</li>
+<li><b>コードブロックの文字が本文と同じ大きさに</b>：回答の中のコードが、まわりの文章と同じ大きさで表示されます。こちらも Web 補助機能がオンのときに動作します。</li>
+<li><b>タブにポインタを置くとタイトル全体を表示</b>：タブの上にポインタを置くと、省略されていないタイトルがすぐに表示されます。</li>
+</ul>
+<h3>改善</h3>
+<ul>
+<li>タブの切り替えがなめらかになりました。バックグラウンドで読み込んだタブも、切り替える前に、もう一方のウインドウの大きさの分も含めてレイアウトを済ませます。</li>
+<li>アップデートのウインドウで、「ダウンロードしてインストール」をすぐにクリックできるようになりました。最初の 1 秒間待つのは Return キーだけです。</li>
+<li>再生キーの処理は読み上げだけを対象にし、ページ上のほかの音声には影響しなくなりました。</li>
+<li>プライバシー：「起動時に最後に開いたチャットを再表示」がオフの間は、チャットのアドレスや開いているタブを保存しなくなりました。診断レポートに、ほかのアプリやディスプレイの名前が入らなくなりました。</li>
+</ul>
+<p>既知の問題：「ベータ版の説明」を参照してください。</p>
+</section>
+<section lang="zh-Hans">
+<h3>新功能</h3>
+<ul>
+<li><b>阅读时输入框自动让开</b>：1 秒内没有滚动、打字或点击，底部的输入框就滑到窗口下面；把鼠标移到窗口底部或开始打字，它会回来。在对话最底部、输入框里有草稿、正在生成回答时，它不会收起。需要开着网页增强（设置 → 高级）。</li>
+<li><b>双击顶部每次放大一级</b>：小窗变成完整窗口，完整窗口铺满屏幕，再双击回到完整窗口。要回到小窗，用右上角的按钮或 ⌃⌘F。</li>
+<li><b>代码块的字和正文一样大</b>：回答里的代码不再比周围的文字小一号。同样需要开着网页增强。</li>
+<li><b>鼠标停在标签上显示完整标题</b>：标题被截断时，把鼠标停在标签上，马上就能看到完整的标题。</li>
+</ul>
+<h3>改进</h3>
+<ul>
+<li>切换标签页更顺：在后台加载的标签页会提前排好版，包括另一种窗口大小下的排版。</li>
+<li>更新窗口里的“下载并安装”可以马上点击，只有 Return 键要等最初的 1 秒。</li>
+<li>播放键的处理只针对朗读，不再影响页面上的其他音频。</li>
+<li>隐私：关掉“启动时恢复最近访问的对话”时，应用不再保存对话地址和打开的标签页；诊断报告里不再出现其他应用和显示器的名称。</li>
+</ul>
+<p>已知问题见试用版说明。</p>
+</section>
+<section lang="zh-Hant">
+<h3>新功能</h3>
+<ul>
+<li><b>閱讀時輸入框自動讓開</b>：1 秒內沒有捲動、打字或點按，底部的輸入框就滑到視窗下方；把滑鼠移到視窗底部或開始打字，它會回來。在對話最底部、輸入框裡有草稿、正在產生回答時，它不會收起。需要開啟網頁增強功能（設定 → 進階）。</li>
+<li><b>按兩下頂部每次放大一級</b>：小視窗變成完整視窗，完整視窗鋪滿螢幕，再按兩下回到完整視窗。要回到小視窗，請用右上角的按鈕或 ⌃⌘F。</li>
+<li><b>程式碼區塊的字和內文一樣大</b>：回答裡的程式碼不再比周圍的文字小一號。同樣需要開啟網頁增強功能。</li>
+<li><b>滑鼠停在分頁上顯示完整標題</b>：標題被截斷時，把滑鼠停在分頁上，馬上就能看到完整的標題。</li>
+</ul>
+<h3>改進</h3>
+<ul>
+<li>切換分頁更順：在背景載入的分頁會提前排好版，包括另一種視窗大小下的排版。</li>
+<li>更新視窗裡的「下載並安裝」可以馬上點按，只有 Return 鍵要等最初的 1 秒。</li>
+<li>播放鍵的處理只針對朗讀，不再影響頁面上的其他音訊。</li>
+<li>隱私：關閉「啟動時重新打開最近瀏覽的對話」時，App 不再儲存對話位址和打開的分頁；診斷報告裡不再出現其他 App 和顯示器的名稱。</li>
+</ul>
+<p>已知問題請見試用版說明。</p>
+</section>
+]]></description>
+            <enclosure url="https://github.com/xtymac/ClassicCompanion/releases/download/v0.1.0-beta.8/ClassicCompanion-0.1.0-beta.8-20261211.1414-arm64.zip" length="1881739" type="application/octet-stream" sparkle:edSignature="g5PFNTH2xFd6UnJ9ZXRB3VpP/vMLz4hE84ixS+bi5ddGy4IxEPlRUlA7Z7ZxPwUtAQqzD7nDrLAIKuy0fdCMDg=="/>
+        </item>
+        <item>
             <title>0.1.0-beta.7</title>
             <pubDate>Thu, 03 Dec 2026 01:44:25 +0900</pubDate>
             <sparkle:channel>beta</sparkle:channel>
@@ -386,6 +465,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 5+fOnoEBPX++2KOjIYYhBFcNnXetBEJ7tQhNDxqJuXwf+QjmsIua8nMbgGnjmsyZWePVfcXLvZdblBC+Z8W4Dg==
-length: 38201
+edSignature: /zhdlxU0nr8LoEKkY5JvVMsf94QVWWedRCjrRhP0lMk4im88SV2Ro6n8iJh3gK74sRuV28o37L2DPu4rpAvVBQ==
+length: 46007
 -->
