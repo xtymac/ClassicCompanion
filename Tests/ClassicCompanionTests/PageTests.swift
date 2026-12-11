@@ -471,6 +471,69 @@ final class PageTests: XCTestCase {
         _ = try await js(web, "window.__ccRemoveEscape(); 0")
     }
 
+    /// 审查 2026-12-11：粘贴后马上去读对话，粘贴留下的再看一次不能把输入框又放大。
+    func testReadingRightAfterAPasteKeepsTheComposerSmall() async throws {
+        let web = try await page("""
+            <html><body style="margin:0"><main><div id="thread" style="height:200px">thread</div>
+            <form data-chatgpt-composer><div id="box" role="presentation" style="max-height:100px;overflow-y:auto">
+            <div id="f" contenteditable="true" role="textbox" style="height:900px">x</div></div></form></main></body></html>
+            """)
+        _ = try await js(web, AdapterScripts.escapeUserScript + "\n0")
+        _ = try await js(web, """
+            const f = document.getElementById('f'); f.focus();
+            f.dispatchEvent(new Event('paste', { bubbles: true }));
+            document.getElementById('thread').dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true })); 0
+            """)
+        try await Task.sleep(for: .milliseconds(600))
+        let height = try await js(web, "document.getElementById('box').clientHeight") as? Int
+        XCTAssertEqual(height, 100)
+        _ = try await js(web, "window.__ccRemoveEscape(); 0")
+    }
+
+    /// 审查 2026-12-11：在一个对话里点过展开 / 收起，换到另一个对话后那边的长草稿照常自动变高。
+    func testTheSizeButtonChoiceStaysWithItsConversation() async throws {
+        let web = try await page("""
+            <html><body style="margin:0"><main><form data-chatgpt-composer>
+            <div id="box" role="presentation" style="max-height:100px;overflow-y:auto">
+            <div id="f" contenteditable="true" role="textbox" style="height:900px">x</div></div>
+            <button id="size" type="button" aria-pressed="false">Expand</button></form></main></body></html>
+            """, path: "/c/a")
+        let height = "document.getElementById('box').clientHeight"
+        let input = "document.getElementById('f').dispatchEvent(new InputEvent('input', { bubbles: true })); 0"
+        _ = try await js(web, AdapterScripts.escapeUserScript + "\n0")
+        _ = try await js(web, "document.getElementById('f').focus(); document.getElementById('size').click(); 0")
+        _ = try await js(web, input)
+        let same = try await js(web, height) as? Int
+        XCTAssertEqual(same, 100, "同一个对话里听用户的")
+        _ = try await js(web, "history.pushState({}, '', '/c/b'); 0")
+        _ = try await js(web, input)
+        let other = try await js(web, height) as? Int
+        XCTAssertGreaterThan(other ?? 0, 300, "换了对话照常变高")
+        _ = try await js(web, "window.__ccRemoveEscape(); 0")
+    }
+
+    /// 审查 2026-12-11：表单没有 data-chatgpt-composer（备用结构）时，在草稿里面滚动也不算去读对话。
+    func testWheelInsideAComposerWithoutTheMarkerKeepsItTall() async throws {
+        let web = try await page("""
+            <html><body style="margin:0"><main><div id="thread" style="height:200px">thread</div>
+            <form><div id="box" role="presentation" style="max-height:100px;overflow-y:auto">
+            <div id="prompt-textarea" contenteditable="true" role="textbox" style="height:900px">x</div></div></form></main></body></html>
+            """)
+        let height = "document.getElementById('box').clientHeight"
+        let wheel = { (id: String) in
+            "document.getElementById('\(id)').dispatchEvent(new WheelEvent('wheel', { deltaY: -40, bubbles: true })); 0"
+        }
+        _ = try await js(web, AdapterScripts.escapeUserScript + "\n0")
+        _ = try await js(web, "document.getElementById('prompt-textarea').focus(); 0")
+        _ = try await js(web, wheel("prompt-textarea"))
+        let inside = try await js(web, height) as? Int
+        XCTAssertGreaterThan(inside ?? 0, 300)
+        _ = try await js(web, wheel("thread"))
+        let outside = try await js(web, height) as? Int
+        XCTAssertEqual(outside, 100)
+        _ = try await js(web, "window.__ccRemoveEscape(); 0")
+    }
+
     /// 用户 2026-12-04：点了网页自己的展开 / 收起按钮（底部输入框里唯一带 aria-pressed 的按钮）后，高度交给网页；
     /// 按钮消失（文字发出去）后，下一段长文字再按 70% 自动变高。
     func testTheComposerSizeButtonHandsTheHeightBackToThePage() async throws {
