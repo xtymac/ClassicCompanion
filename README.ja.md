@@ -12,9 +12,9 @@ SwiftUI、AppKit、WKWebView で ChatGPT の公式サイトを表示するアプ
 
 これは [Apache-2.0](LICENSE) で公開する**ソースリポジトリ**です。ソースコード、ダウンロード、フィードバックをこのリポジトリにまとめています。
 
-**[0.1.0-beta.7 の DMG をダウンロード →](https://github.com/xtymac/ClassicCompanion/releases/download/v0.1.0-beta.7/ClassicCompanion-0.1.0-beta.7-20261203.0142-arm64.dmg)** · [リリース情報](https://github.com/xtymac/ClassicCompanion/releases/tag/v0.1.0-beta.7) · [フィードバック](https://github.com/xtymac/ClassicCompanion/issues)
+**[0.1.0-beta.8 の DMG をダウンロード →](https://github.com/xtymac/ClassicCompanion/releases/download/v0.1.0-beta.8/ClassicCompanion-0.1.0-beta.8-20261211.1414-arm64.dmg)** · [リリース情報](https://github.com/xtymac/ClassicCompanion/releases/tag/v0.1.0-beta.8) · [フィードバック](https://github.com/xtymac/ClassicCompanion/issues)
 
-最新のベータ版：0.1.0-beta.7（ビルド 20261203.0142）、プレリリース。macOS 15 以降の Apple シリコン搭載 Mac 用です。0.1.0-beta.2、0.1.0-beta.3、0.1.0-beta.4、0.1.0-beta.5 または 0.1.0-beta.6 をお使いの場合は、Classic Companion メニューの「アップデートを確認…」を選んでください。0.1.0-beta.1 をお使いの場合は、一度だけ手動でこのバージョンをインストールしてください。以降のバージョンはアプリ内でアップデートできます。
+最新のベータ版：0.1.0-beta.8（ビルド 20261211.1414）、プレリリース。macOS 15 以降の Apple シリコン搭載 Mac 用です。0.1.0-beta.2、0.1.0-beta.3、0.1.0-beta.4、0.1.0-beta.5、0.1.0-beta.6 または 0.1.0-beta.7 をお使いの場合は、Classic Companion メニューの「アップデートを確認…」を選んでください。0.1.0-beta.1 をお使いの場合は、一度だけ手動でこのバージョンをインストールしてください。以降のバージョンはアプリ内でアップデートできます。
 
 ## タブ
 
