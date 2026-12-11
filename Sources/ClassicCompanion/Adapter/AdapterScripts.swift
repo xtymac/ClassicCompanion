@@ -1,5 +1,13 @@
 // 所有 ChatGPT 网页 DOM 选择器与脚本集中于此文件。
-// 脚本运行在 WKContentWorld.defaultClient（隔离世界）：与网页共享 DOM，但网页脚本无法读取或篡改这里的变量和函数。
+// 除下面两段以外，脚本都运行在 WKContentWorld.defaultClient（隔离世界）：与网页共享 DOM，但网页脚本无法读取或篡改这里的变量和函数。
+// 例外：readAloudCleanStartUserScript 和 readAloudReleaseMediaKeyUserScript 运行在 WKContentWorld.page（页面世界）。
+// 官方页面朗读用的 audio 不在文档里，只能在页面世界里换掉 HTMLMediaElement.prototype 的 play()/pause() 来接住它；
+// 网页自己的脚本看得见、也改得了这两段装的包装。它们靠特征认播放器，页面上别的符合特征的 audio 也会被管到：
+// 调用 play() 时不在文档里的 audio（普通的 new Audio() 也算）会在播完或页面停止后被静音、下次播放前恢复；来源是 MediaSource
+// 地址、还没开始的 audio，play() 会等到能播（最多 8 秒）。改的只是播放时机、静音和系统暂停让不让页面看到；不读正文，不发请求，
+// 不往原生发消息（消息桥只在隔离世界注册）。关掉网页增强时换回原来的函数，已经管过的 audio 上的监听留到元素被丢弃或页面
+// 重新加载（只剩“下次播放时去掉自己加的静音”还起作用）。注入哪几段、在哪个世界、匹配什么，见 WebRuntime.enhancementScripts。
+// 另外，读浏览器标识（WebRuntime.init 里的 navigator.userAgent）没指定世界，也在页面世界里运行，只读这一个字符串。
 // 选择器均为对当前官方网页的假设，必须经 Phase 0 实测确认；无法确认时返回 "unrecognized"，由原生层禁用相应功能。
 
 enum AdapterScripts {
@@ -405,7 +413,9 @@ enum AdapterScripts {
     /// 2. 用播放键暂停的朗读可以再按一次继续。官方页面把 pause 事件当成“停止”，会清空这个 audio，之后无法继续。
     ///    不是页面自己调用 pause() 引起的暂停（播放键、控制中心）不让页面看到，也不静音：朗读停在原处，本应用仍是
     ///    “正在播放”，再按播放键由系统继续播放。
-    /// 只管朗读用的播放器：它是不在文档里的 audio。文档里的 audio（普通播放器）和 video 一律不碰，它们的 pause 事件照常送达。
+    /// 认的是“不在文档里的 audio”：朗读用的播放器是这样，页面里别的 new Audio() 也是这样，一样会被管到。
+    /// 文档里的 audio（普通播放器）和 video 一律不碰，它们的 pause 事件照常送达。
+    /// 还原以后，已经管过的 audio 上的监听还在：暂停、播完的不再做事，播放的仍会在下次播放时去掉这里加的静音。
     /// 页面调用过几次 pause() 就放行几个 pause 事件（按次数记，不靠 play 事件清除：play() 之后马上 pause() 时，
     /// 先排队的 play 事件会在 pause 事件之前到）。只动自己静音过的 audio，页面自己设的静音不碰。
     /// 跑在页面自己的环境里（朗读用的播放器不在文档里，只能在这里接住 play() 和 pause()）。不读正文、地址和音频内容。

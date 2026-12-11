@@ -122,7 +122,7 @@
 "settings.pane.general" = "一般";
 "settings.pane.shortcuts" = "快速鍵";
 "settings.pane.advanced" = "進階";
-"settings.web.note" = "關閉後，「一般」中的游標放在輸入框和 Esc 隱藏視窗會暫停，小視窗也不再隱藏網頁本身的側邊欄按鈕和新增按鈕。";
+"settings.web.note" = "關閉後，「一般」中的游標放在輸入框和 Esc 隱藏視窗會暫停，小視窗也不再隱藏網頁本身的側邊欄按鈕和新增按鈕。關閉後仍有少量腳本執行：為診斷讀取瀏覽器版本、調整視窗大小或切換分頁後等待網頁重新繪製，以及使用「拷貝影像」和診斷視窗時。";
 "settings.web.dependencyNote" = "游標放在輸入框和 Esc 隱藏視窗需要在「進階」中啟用網頁增強功能。已儲存的選擇不會改變。";
 "settings.web.requiredHint" = "需要在「進階」中啟用網頁增強功能。";
 "settings.assistive.purpose" = "Grammarly、Computer Use 等工具可能需要開啟。";

@@ -97,6 +97,7 @@ final class CompanionWebView: WKWebView {
 
     /// 该点上是 SVG 图片时，把它画成 PNG 放进剪贴板，返回 true。其他图片留给 WebKit，返回 false。
     /// 只读取这一张图片，不读取网页其他内容。
+    /// 不受“网页增强”开关控制：只在用户从右键菜单选“拷贝图像”时运行（隔离世界），图片只放进剪贴板，不写日志、不存文件。
     @discardableResult
     func copyVectorImage(atPagePoint point: CGPoint) async -> Bool {
         let result = try? await callAsyncJavaScript(Self.rasterizeScript, arguments: ["x": point.x, "y": point.y],
