@@ -12,9 +12,9 @@ Classic Companion wraps the official ChatGPT website with SwiftUI, AppKit and WK
 
 This is the **public source repository**, licensed under [Apache-2.0](LICENSE). This repository brings together source code, downloads and feedback.
 
-**[Download 0.1.0-beta.7 (DMG) →](https://github.com/xtymac/ClassicCompanion/releases/download/v0.1.0-beta.7/ClassicCompanion-0.1.0-beta.7-20261203.0142-arm64.dmg)** · [Release notes](https://github.com/xtymac/ClassicCompanion/releases/tag/v0.1.0-beta.7) · [Feedback](https://github.com/xtymac/ClassicCompanion/issues)
+**[Download 0.1.0-beta.8 (DMG) →](https://github.com/xtymac/ClassicCompanion/releases/download/v0.1.0-beta.8/ClassicCompanion-0.1.0-beta.8-20261211.1414-arm64.dmg)** · [Release notes](https://github.com/xtymac/ClassicCompanion/releases/tag/v0.1.0-beta.8) · [Feedback](https://github.com/xtymac/ClassicCompanion/issues)
 
-Latest beta: 0.1.0-beta.7 (build 20261203.0142), a pre-release for Apple silicon Macs with macOS 15 or later. If you have 0.1.0-beta.2, 0.1.0-beta.3, 0.1.0-beta.4, 0.1.0-beta.5 or 0.1.0-beta.6, choose Check for Updates… in the Classic Companion menu. If you have 0.1.0-beta.1, install this version once by hand; later versions can be installed from within the app.
+Latest beta: 0.1.0-beta.8 (build 20261211.1414), a pre-release for Apple silicon Macs with macOS 15 or later. If you have 0.1.0-beta.2, 0.1.0-beta.3, 0.1.0-beta.4, 0.1.0-beta.5, 0.1.0-beta.6 or 0.1.0-beta.7, choose Check for Updates… in the Classic Companion menu. If you have 0.1.0-beta.1, install this version once by hand; later versions can be installed from within the app.
 
 ## Tabs
 
