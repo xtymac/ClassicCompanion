@@ -2,25 +2,6 @@ import Foundation
 import WebKit
 import CompanionCore
 
-/// 已定位回答的引用。页面导航后由 generation 失效。
-struct AnswerRef: Equatable {
-    let generation: Int
-    let path: String
-    let ids: String
-}
-
-enum ExtractionResult {
-    case ok(AnswerRef, [AnswerBlock])
-    /// 无法朗读：附带给用户看的原因
-    case unavailable(String)
-}
-
-enum VerifyResult {
-    case same
-    case changed
-    case unknown
-}
-
 /// ChatGPT 网页适配器。所有 DOM 操作经此类进行；失败时返回明确状态，不做猜测性操作。
 /// 不提供 submitMessage：Phase 0 发送完全由官方网页处理。
 @MainActor
@@ -30,7 +11,7 @@ final class ChatGPTAdapter {
     /// 这个适配器写的日志都经过它，和它的网页运行时一样带上标签页的标签（见 TabLog）。
     let log: TabLog
     private let settings: AppSettings
-    /// 每次主框架 URL 变化递增，使旧引用与进行中的调用失效
+    /// 每次主框架 URL 变化递增，使进行中的调用失效
     private(set) var generation = 0
     private let timeout: TimeInterval = 2.5
     private var openingNewChat = false
@@ -101,23 +82,13 @@ final class ChatGPTAdapter {
     }
 
     /// 这一刻这个标签页的一份新的能力快照：页面类型 kind、位置（Redactor）、检查时间、它的标识；别的都是初始值。
-    /// 最近一次回答提取另外记（recordExtraction，带它自己的标签页），照原样留着。
     private func freshCapabilities(_ kind: String) -> Diagnostics.PageCapabilities {
         var c = Diagnostics.PageCapabilities()
         c.pageKind = kind
         c.location = Redactor.describe(webView?.url)
         c.checkedAt = Date()
         c.tab = log.tab
-        c.lastExtraction = diagnostics.capabilities.lastExtraction
-        c.extractionTab = diagnostics.capabilities.extractionTab
         return c
-    }
-
-    /// 记下最近一次回答提取的结果（只有块数、耗时、状态，没有正文），连同这个标签页的标识。关闭以后不记。
-    private func recordExtraction(_ result: String) {
-        guard !isClosed else { return }
-        diagnostics.capabilities.lastExtraction = result
-        diagnostics.capabilities.extractionTab = log.tab
     }
 
     private func pageKindDescription() -> String {
@@ -195,69 +166,6 @@ final class ChatGPTAdapter {
     func revealBars() {
         guard !isClosed else { return }
         webView?.evaluateJavaScript("window.__ccAutoHide?.show(); 0", in: nil, in: .defaultClient) { _ in }
-    }
-
-    func extractLatestAnswer() async -> ExtractionResult {
-        guard isEnabled else { return .unavailable("网页增强已关闭") }
-        guard onChatPage else { return .unavailable("当前不是聊天页面") }
-        let gen = generation
-        let started = Date()
-        guard let json = await run(AdapterScripts.extract), let obj = decode(json) else {
-            recordExtraction("超时/脚本失败")
-            return .unavailable("无法读取页面（超时）")
-        }
-        guard gen == generation else { return .unavailable("页面已切换，请重试") }
-        let status = obj["status"] as? String ?? "?"
-        let ms = Int(Date().timeIntervalSince(started) * 1000)
-        switch status {
-        case "ok":
-            guard let path = obj["path"] as? String, let ids = obj["ids"] as? String,
-                  let raw = obj["blocks"] as? [[String: Any]] else {
-                recordExtraction("格式错误")
-                return .unavailable("无法识别回答结构")
-            }
-            let blocks: [AnswerBlock] = raw.compactMap { b in
-                guard let kind = (b["kind"] as? String).flatMap(AnswerBlock.Kind.init(rawValue:)),
-                      let text = b["text"] as? String else { return nil }
-                return AnswerBlock(kind: kind, text: text)
-            }
-            let notices = blocks.filter { $0.kind == .notice }.count
-            // 只记录块数量与耗时，不记录正文
-            recordExtraction("ok：文本块 \(blocks.count - notices)，提示 \(notices)，\(ms)ms")
-            log("adapter", "回答提取 ok：文本块 \(blocks.count - notices)，提示 \(notices)，\(ms)ms")
-            return .ok(AnswerRef(generation: gen, path: path, ids: ids), blocks)
-        default:
-            let reason = obj["reason"] as? String
-            recordExtraction(status + (reason.map { "(\($0))" } ?? ""))
-            log("adapter", "回答提取未完成：\(status)\(reason.map { "(\($0))" } ?? "")")
-            return .unavailable(Self.describe(status: status, reason: reason))
-        }
-    }
-
-    func verify(_ ref: AnswerRef) async -> VerifyResult {
-        guard ref.generation == generation else { return .changed }
-        guard isEnabled, onChatPage else { return .changed }
-        guard let json = await run(AdapterScripts.verify), let obj = decode(json) else { return .unknown }
-        guard ref.generation == generation else { return .changed }
-        switch obj["status"] as? String {
-        case "ok":
-            return (obj["path"] as? String == ref.path && obj["ids"] as? String == ref.ids) ? .same : .changed
-        case "streaming", "awaiting-answer", "no-messages":
-            // 新的生成开始（例如重新生成）或对话被清空
-            return .changed
-        default:
-            return .unknown
-        }
-    }
-
-    static func describe(status: String, reason: String?) -> String {
-        switch status {
-        case "no-messages": "当前对话没有回答"
-        case "awaiting-answer": "最新消息尚无回答"
-        case "streaming": "回答仍在生成中"
-        case "unrecognized": "无法可靠定位回答（\(reason ?? "unknown")），已禁用朗读"
-        default: "无法朗读（\(status)）"
-        }
     }
 
     // MARK: - 官方 Read Aloud 证据（只读，脱敏）

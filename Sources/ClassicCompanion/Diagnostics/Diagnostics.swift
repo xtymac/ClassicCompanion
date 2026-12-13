@@ -58,14 +58,11 @@ final class Diagnostics: ObservableObject {
         var streaming = false
         var overlayOpen = false
         var loginButtonVisible = false
-        var lastExtraction = "未执行"
         /// 每个候选选择器的命中数，例如 input=0/1/0/0/1
         var selectorHits = "-"
         var checkedAt: Date?
         /// 这份快照是哪个标签页的（探测它的适配器的标签页），报告里那一段带上它的标签；nil 不带（测试里单独建的适配器）。
         var tab: TabID?
-        /// 最近一次回答提取是哪个标签页的（和上面的快照可能不是同一个）。
-        var extractionTab: TabID?
     }
 
     private let logger = Logger(subsystem: "local.classiccompanion", category: "app")
@@ -295,7 +292,6 @@ final class Diagnostics: ObservableObject {
         lines.append("  页面类型=\(c.pageKind) 位置=\(c.location)")
         lines.append("  输入框=\(c.inputFound) 已聚焦=\(c.inputFocused) 消息数=\(c.messageCount) 助手消息数=\(c.assistantCount)")
         lines.append("  生成中=\(c.streaming) 弹层=\(c.overlayOpen) 登录按钮可见=\(c.loginButtonVisible)")
-        lines.append("  最近一次回答提取=\(c.lastExtraction)\(reportTag(c.extractionTab))")
         lines.append("  选择器命中=\(c.selectorHits)")
         lines.append("")
         lines.append("[官方 Read Aloud 证据]")

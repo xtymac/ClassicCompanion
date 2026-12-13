@@ -29,7 +29,8 @@
 // 调用增强脚本装的函数的那几次（阅读位置 __ccReadingHold、放出输入框 __ccAutoHide、关掉网页增强时的还原函数）在这些页面上
 // 找不到函数，什么都不做。
 // 适配器的脚本（探测、聚焦输入框、新对话、⌘B、诊断窗口的采集和实验）都先确认是 chatgpt.com 的页面（ChatGPTAdapter.onChatPage）。
-// 选择器均为对当前官方网页的假设，必须经 Phase 0 实测确认；无法确认时返回 "unrecognized"，由原生层禁用相应功能。
+// 选择器均为对当前官方网页的假设，必须经 Phase 0 实测确认；认不出时脚本返回“没找到”（例如 conversationShown 的 "none"、
+// focusInput 的 input-not-found），原生层就不做相应的事。
 
 enum AdapterScripts {
     /// 等网页按目标宽度画好一帧，放回阅读位置，再画一帧。窗口放大时用户看到的第一帧就该是新排版。
@@ -1297,105 +1298,6 @@ enum AdapterScripts {
       }
     } catch (e) {}
     return JSON.stringify({ ok: true, reason: 'focused' });
-    """
-
-    /// 定位“最新一条已完成的助手回答”。返回 {status, ref, blocks}。
-    /// status: ok / no-messages / awaiting-answer / streaming / unrecognized(reason)
-    /// 定位条件：最后一条消息是助手消息；页面无生成中标记；所在 turn 具有完成标记与 message id。
-    static let locateCommon = selectors + """
-    function locate() {
-      const all = Array.from(document.querySelectorAll(SEL.message));
-      if (all.length === 0) return { status: 'no-messages' };
-      const last = all[all.length - 1];
-      if (last.getAttribute('data-message-author-role') !== 'assistant') return { status: 'awaiting-answer' };
-      if (document.querySelector(SEL.streaming)) return { status: 'streaming' };
-      const turn = last.closest(SEL.turn);
-      if (!turn) return { status: 'unrecognized', reason: 'turn-container-not-found' };
-      if (turn.querySelector(SEL.user)) return { status: 'unrecognized', reason: 'turn-contains-user-message' };
-      if (!turn.querySelector(SEL.completion)) return { status: 'unrecognized', reason: 'completion-marker-missing' };
-      const msgs = Array.from(turn.querySelectorAll(SEL.assistant));
-      const ids = msgs.map(m => m.getAttribute('data-message-id') || '');
-      if (ids.some(id => !id)) return { status: 'unrecognized', reason: 'message-id-missing' };
-      return { status: 'ok', turn, msgs, ref: { path: location.pathname, ids: ids.join(',') } };
-    }
-    """
-
-    static let verify = locateCommon + """
-    const r = locate();
-    if (r.status !== 'ok') return JSON.stringify({ status: r.status });
-    return JSON.stringify({ status: 'ok', path: r.ref.path, ids: r.ref.ids });
-    """
-
-    /// 【历史探索代码，不在正式路径】曾用于系统 TTS 的全文提取。1.2 版计划要求使用官方 Read Aloud，此脚本不再调用。
-    /// 把回答 DOM 转成朗读块。只读取可见内容；代码、公式、图片、复杂表格、非 Markdown 组件以提示代替。
-    static let extract = locateCommon + """
-    const r = locate();
-    if (r.status !== 'ok') return JSON.stringify({ status: r.status, reason: r.reason || null });
-
-    const blocks = [];
-    let buf = '';
-    const notice = t => { flush(); blocks.push({ kind: 'notice', text: t }); };
-    function flush() {
-      const t = buf.replace(/[ \\t\\u00a0]+/g, ' ').replace(/\\s*\\n\\s*/g, '\\n').trim();
-      if (t) blocks.push({ kind: 'text', text: t });
-      buf = '';
-    }
-    function isHidden(el) {
-      if (el.classList.contains('sr-only')) return true;
-      if (el.getAttribute('aria-hidden') === 'true') return true;
-      const cs = getComputedStyle(el);
-      return cs.display === 'none' || cs.visibility === 'hidden';
-    }
-    const BLOCK = new Set(['P','H1','H2','H3','H4','H5','H6','LI','BLOCKQUOTE','DIV','SECTION','UL','OL','DL','DT','DD','FIGURE','FIGCAPTION','HR','DETAILS','SUMMARY']);
-
-    function cellText(c) { return (c.innerText || '').replace(/\\s+/g, ' ').trim(); }
-    function table(t) {
-      const rows = Array.from(t.rows);
-      const complex = t.querySelector('table') || Array.from(t.querySelectorAll('th,td')).some(c => c.colSpan > 1 || c.rowSpan > 1);
-      if (complex || rows.length < 2) { notice('表格已跳过'); return; }
-      const head = Array.from(rows[0].cells).map(cellText);
-      if (head.some(h => !h)) { notice('表格已跳过'); return; }
-      const MAX = 30;
-      blocks.push({ kind: 'notice', text: '以下为表格内容' });
-      rows.slice(1, MAX + 1).forEach(row => {
-        const cells = Array.from(row.cells).map(cellText);
-        const parts = cells.map((v, i) => (head[i] ? head[i] + '：' : '') + v).filter(p => p.trim());
-        if (parts.length) blocks.push({ kind: 'text', text: parts.join('，') });
-      });
-      if (rows.length - 1 > MAX) notice('表格其余行已跳过');
-    }
-
-    function visit(node) {
-      if (node.nodeType === Node.TEXT_NODE) { buf += node.nodeValue; return; }
-      if (node.nodeType !== Node.ELEMENT_NODE) return;
-      const el = node;
-      // KaTeX 的可视部分带 aria-hidden，需在隐藏判断之前处理
-      if (el.matches('.katex-display')) { notice('公式已跳过'); return; }
-      if (el.matches('.katex, math, mjx-container')) { buf += '（公式）'; return; }
-      if (isHidden(el)) return;
-      const tag = el.tagName;
-      if (tag === 'PRE') { notice('代码块已跳过'); return; }
-      if (tag === 'TABLE') { flush(); table(el); return; }
-      if (tag === 'IMG' || tag === 'PICTURE' || tag === 'VIDEO' || tag === 'CANVAS' || tag === 'IFRAME') { notice('图片或媒体已跳过'); return; }
-      if (tag === 'svg' || tag === 'SVG' || tag === 'BUTTON' || tag === 'STYLE' || tag === 'SCRIPT') return;
-      if (tag === 'BR') { buf += '\\n'; return; }
-      if (tag === 'A') { buf += (el.innerText || ''); return; } // 只读可见标题，不读 URL
-      const block = BLOCK.has(tag);
-      if (block) flush();
-      for (const c of el.childNodes) visit(c);
-      if (block) flush();
-    }
-
-    for (const m of r.msgs) {
-      const mds = Array.from(m.querySelectorAll(SEL.markdown)).filter(md => !isHidden(md));
-      if (mds.length === 0) { notice('非文本内容或交互组件已跳过'); continue; }
-      for (const md of mds) { visit(md); flush(); }
-      // Markdown 之外的可见媒体/组件
-      const extras = Array.from(m.querySelectorAll('img, iframe, canvas, video')).filter(e => !e.closest(SEL.markdown) && !isHidden(e));
-      if (extras.length) notice('回答附带的图片或组件已跳过');
-    }
-    if (!blocks.some(b => b.kind === 'text')) return JSON.stringify({ status: 'unrecognized', reason: 'no-readable-text' });
-    return JSON.stringify({ status: 'ok', path: r.ref.path, ids: r.ref.ids, blocks });
     """
 
     /// 用户脚本：Esc 处理。
