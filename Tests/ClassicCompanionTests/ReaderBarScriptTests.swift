@@ -112,6 +112,13 @@ final class ReaderBarScriptTests: XCTestCase {
         XCTAssertEqual(inbox.messages.compactMap { $0["rate"] as? Double }, [0.9])
         _ = try await js(web, "window.__ccReaderState({ mode: null, index: 0, count: 0, paused: false, rate: '0.9\\u00D7' }); true")
         state = try await bar(web)
-        XCTAssertEqual(Array(state.prefix(5)), ["flex", "none", "28px", "▶", "1.5×"])
+        // 官方朗读暂停着：这一条展开，后退 / 前进 10 秒也在（用户 12-09 要的）。
+        XCTAssertEqual(Array(state.prefix(5)), ["flex", "", "28px", "▶", "1.5×"])
+        let label = try await js(web, "var b = document.querySelector('[data-cc=prev]'); b.getAttribute('aria-label') + '|' + b.querySelectorAll('svg').length + '|' + b.textContent") as? String
+        XCTAssertEqual(label, "Back 10 seconds|1|10")
+        try await click(web, "[data-cc=prev]")
+        try await settle()
+        XCTAssertEqual(inbox.messages.last?["type"] as? String, "readAloudSeek")
+        XCTAssertEqual(inbox.messages.last?["seconds"] as? Double, -10)
     }
 }
