@@ -200,8 +200,9 @@ final class WebRuntimeCloseTests: XCTestCase {
     func testTheRenderSelfCheckDoesNotRunAfterClose() {
         let control = makeRuntime()
         let r = makeRuntime()
+        // 自检只在 https://chatgpt.com 的页面上做：两边都放一页本地 html，地址是聊天页面（不联网）。
         for runtime in [control, r] {
-            runtime.web.load(chat)
+            runtime.web.webView.loadHTMLString("<html><body><p>x</p></body></html>", baseURL: chat)
             runtime.web.webView(runtime.web.webView, didCommit: nil)
             runtime.web.webView(runtime.web.webView, didFinish: nil)
         }

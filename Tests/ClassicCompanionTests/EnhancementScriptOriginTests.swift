@@ -142,4 +142,15 @@ final class EnhancementScriptOriginTests: XCTestCase {
             XCTAssertFalse(diagnostics.entries.contains { $0.category == "bridge" }, "\(url) 没有发来消息")
         }
     }
+
+    /// 加载后的渲染自检也只在 https://chatgpt.com 的页面上做：别的网站上不发脚本、不写“自检”那一行。
+    func testTheRenderCheckRunsOnlyOnChatGPTPages() async throws {
+        for (url, expected) in [(chat, 1), (google, 0)] {
+            let (runtime, diagnostics, _) = runtime(enhancements: true)
+            try await load(runtime.webView, at: url)
+            runtime.runRenderCheck()
+            _ = try await runtime.webView.evaluateJavaScript("0")   // 排在自检后面：它回来时自检的结果已经回来
+            XCTAssertEqual(diagnostics.entries.filter { $0.category == "render" }.count, expected, "\(url)")
+        }
+    }
 }

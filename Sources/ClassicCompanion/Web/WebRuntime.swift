@@ -1033,8 +1033,10 @@ extension WebRuntime: WKNavigationDelegate {
     /// 无正文的渲染自检：只取数量。加载完成 3 秒后做一次。已经关闭就不做；自检脚本返回时已经关闭也不记。
     /// 只为诊断日志，没有功能靠它：网页增强关着就不做（“网页增强”关着时不自动在网页里跑只为诊断的脚本）。
     /// 开关看两次：发出之前，和结果回来、写日志之前。网页忙的时候结果会晚回来，这中间关掉网页增强的，也不写那一行。
+    /// 只在 ChatGPT 主站的页面上做（地址是 https://chatgpt.com，和注入的脚本同一个范围）：登录页和别的网站上不数它们的元素。
     func runRenderCheck() {
         guard !isClosed, settings.webEnhancements else { return }
+        guard let url = webView.url, url.scheme == "https", url.host == "chatgpt.com" else { return }
         let size = webView.frame.size
         let js = "JSON.stringify({rs: document.readyState, els: document.getElementsByTagName('*').length, vis: document.visibilityState})"
         // 回调只弱引用运行时：网页一直忙、脚本一直不回来，也不拿着关闭了的运行时（和它的网页视图）。
