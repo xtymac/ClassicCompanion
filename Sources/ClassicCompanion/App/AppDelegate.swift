@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             ChatTab.make(id: id, diagnostics: diagnostics, settings: settings)
         }
         let launchTab = makeTab(tabList.selected)
-        // 系统 TTS（SpeechController）已退出正式路径：1.2 版要求使用官方 Read Aloud，不实例化、不回退。
+        // 朗读用 ChatGPT 官方 Read Aloud（1.2 版要求）。早先自己提取回答全文、用系统 TTS 朗读的那条路已经删掉，不回退。
 
         let bar = WebBar(onClose: { [weak self] in self?.windowController.hide(reason: "顶部关闭按钮") },
                          onNewChat: { [weak self] in self?.newChat() },

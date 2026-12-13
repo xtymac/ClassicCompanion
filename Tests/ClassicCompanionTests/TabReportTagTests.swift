@@ -3,7 +3,7 @@ import XCTest
 import CompanionCore
 @testable import ClassicCompanion
 
-/// 诊断报告（Diagnostics.report(build:)）里说某一个页面的那几行带上那个标签页的标签：页面能力那一段的开头、最近一次回答提取、
+/// 诊断报告（Diagnostics.report(build:)）里说某一个页面的那几行带上那个标签页的标签：页面能力那一段的开头、
 /// WebKit 媒体状态、结构证据、速率测量、每一条实验记录。标签是开始读、开始采集这一刻绑定的那个标签页的（不是写进来时选中的）；
 /// 那个标签页之后关闭了，那一行留着、写“已关闭的标签N”，不去掉、不标成别的标签页。只有创建序号，没有标题、地址。
 /// 用 TabCloseRig（正式的建法，日志带标签）；证据和实验的步骤换成记录（TaggedEvidence），页面能力用真的适配器探测
@@ -72,7 +72,6 @@ final class TabReportTagTests: XCTestCase {
             "  页面类型=none 位置=<nil>",
             "  输入框=false 已聚焦=false 消息数=0 助手消息数=0",
             "  生成中=false 弹层=false 登录按钮可见=false",
-            "  最近一次回答提取=未执行",
             "  选择器命中=-",
             "[官方 Read Aloud 证据]",
             "  WebKit 媒体状态=媒体1 【标签1】",
@@ -127,8 +126,7 @@ final class TabReportTagTests: XCTestCase {
         ])
     }
 
-    /// 每次探测写下的是这个标签页的一份完整快照：不留上一次（别的标签页）探测的计数和选择器命中；
-    /// 最近一次回答提取是另外记的，留着、标它自己的标签页。
+    /// 每次探测写下的是这个标签页的一份完整快照：不留上一次（别的标签页）探测的计数和选择器命中。
     func testAProbeWritesAWholeSnapshotOfItsOwnTab() async throws {
         let rig = make()
         let two = rig.add()
@@ -138,9 +136,7 @@ final class TabReportTagTests: XCTestCase {
         earlier.assistantCount = 3
         earlier.inputFound = true
         earlier.selectorHits = "input=0/1"
-        earlier.lastExtraction = "ok：文本块 2，提示 0，5ms"
         earlier.tab = rig.first.id
-        earlier.extractionTab = rig.first.id
         rig.diagnostics.capabilities = earlier
 
         await two.adapter.probe()
@@ -152,21 +148,18 @@ final class TabReportTagTests: XCTestCase {
         XCTAssertFalse(c.inputFound)
         XCTAssertEqual(c.selectorHits, "-")
         XCTAssertNotNil(c.checkedAt)
-        XCTAssertEqual(c.lastExtraction, earlier.lastExtraction)
-        XCTAssertEqual(c.extractionTab, rig.first.id)
         XCTAssertEqual(Array(pageLines(rig.diagnostics).prefix(5)), [
             "[页面能力] 检查于 … 【标签2】",
             "  页面类型=none 位置=<nil>",
             "  输入框=false 已聚焦=false 消息数=0 助手消息数=0",
             "  生成中=false 弹层=false 登录按钮可见=false",
-            "  最近一次回答提取=ok：文本块 2，提示 0，5ms 【标签1】",
+            "  选择器命中=-",
         ])
     }
 
-    /// 真的网页（本地 html，地址是一个对话地址，不联网、不放进窗口）：标签 2 的适配器探测和提取回答，页面能力那一段和
-    /// 最近一次回答提取都标标签 2；报告里没有对话 id（位置经 Redactor）。关闭以后再提取，最近一次回答提取不变
-    /// （原来关闭的适配器会写“超时/脚本失败”）。
-    func testARealProbeAndExtractionOnAChatPageCarryTheirTab() async throws {
+    /// 真的网页（本地 html，地址是一个对话地址，不联网、不放进窗口）：标签 2 的适配器探测，页面能力那一段标标签 2；
+    /// 报告里没有对话 id（位置经 Redactor）。关闭以后再探测，页面能力一点不变（关闭的适配器不写；没关时再探测会换掉检查时间）。
+    func testARealProbeOnAChatPageCarriesItsTab() async throws {
         let rig = make()
         let two = rig.add()
         let web = two.runtime.webView
@@ -176,21 +169,15 @@ final class TabReportTagTests: XCTestCase {
         XCTAssertEqual(web.url, chat)
 
         await two.adapter.probe()
-        _ = await two.adapter.extractLatestAnswer()
         let c = rig.diagnostics.capabilities
         XCTAssertEqual(c.pageKind, "chat")
         XCTAssertEqual(c.tab, two.id)
-        XCTAssertEqual(c.extractionTab, two.id)
-        XCTAssertNotEqual(c.lastExtraction, "未执行")
-        let lines = pageLines(rig.diagnostics)
-        XCTAssertEqual(lines.first, "[页面能力] 检查于 … 【标签2】")
-        XCTAssertTrue(lines.contains { $0.hasPrefix("  最近一次回答提取=") && $0.hasSuffix(" 【标签2】") }, "\(lines)")
+        XCTAssertEqual(pageLines(rig.diagnostics).first, "[页面能力] 检查于 … 【标签2】")
         XCTAssertFalse(rig.diagnostics.report(build: "test").contains("abc123def"), "没有对话 id")
 
-        let extraction = c.lastExtraction
         two.adapter.close()
-        _ = await two.adapter.extractLatestAnswer()
-        XCTAssertEqual(rig.diagnostics.capabilities.lastExtraction, extraction, "关闭以后不写")
+        await two.adapter.probe()
+        XCTAssertEqual(rig.diagnostics.capabilities, c, "关闭以后不写")
     }
 
     /// 没有标签的（测试里单独建的适配器、还没写过的）一字不差照原来：不带标签。
@@ -202,7 +189,6 @@ final class TabReportTagTests: XCTestCase {
             "  页面类型=unknown 位置=<nil>",
             "  输入框=false 已聚焦=false 消息数=0 助手消息数=0",
             "  生成中=false 弹层=false 登录按钮可见=false",
-            "  最近一次回答提取=未执行",
             "  选择器命中=-",
             "[官方 Read Aloud 证据]",
             "  WebKit 媒体状态=unknown",
