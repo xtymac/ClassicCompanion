@@ -43,11 +43,13 @@ final class EnhancementScriptWorldTests: XCTestCase {
     }
 
     /// 运行时注入的正是这张表（同样的顺序、同样的注入时机），没有表外的脚本；网页增强关着时一段都不注入。
+    /// 注入的是包上 origin 判断的那一份（injectedSource，见 EnhancementScriptOriginTests）。
     /// WKUserScript 不公开它的世界，世界由表决定（applyEnhancementScripts() 按表里的世界注入）。
     func testTheRuntimeInjectsExactlyTheTable() {
         let (on, _) = runtime(enhancements: true)
         let injected = on.webView.configuration.userContentController.userScripts
-        XCTAssertEqual(injected.map(\.source), WebRuntime.enhancementScripts.map(\.source))
+        XCTAssertEqual(injected.map(\.source), WebRuntime.enhancementScripts.map(\.injectedSource))
+        XCTAssertTrue(injected.allSatisfy { $0.source.hasPrefix("if (location.origin === 'https://chatgpt.com') {\n") })
         XCTAssertEqual(injected.map(\.injectionTime), WebRuntime.enhancementScripts.map(\.injectionTime))
         XCTAssertTrue(injected.allSatisfy(\.isForMainFrameOnly))
 

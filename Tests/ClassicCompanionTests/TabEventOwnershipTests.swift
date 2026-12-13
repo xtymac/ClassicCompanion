@@ -951,6 +951,10 @@ final class TabEventOwnershipTests: XCTestCase {
     func testReapplyingScriptsKeepsTheReaderUntilEnhancementsGoOff() async throws {
         let rig = makeRig()
         let web = rig.b.runtime.webView
+        // 注入的脚本只在 https://chatgpt.com 的页面上装（WebRuntime.EnhancementScript.onlyOnChatGPT）：放一页本地 html，
+        // 地址是聊天页面（不联网）。
+        web.loadHTMLString("<html><body><p>x</p></body></html>", baseURL: URL(string: "https://chatgpt.com/")!)
+        try await waitUntil(8) { !web.isLoading && web.url?.host == "chatgpt.com" }
         let probe = "[typeof window.__ccRemoveSpeakBlock, String(window.__ccRemoveSpeakBlock && window.__ccRemoveSpeakBlock.kept)]"
         func read() async throws -> [String] { try await web.evaluateJavaScript(probe, in: nil, contentWorld: .defaultClient) as? [String] ?? [] }
         rig.settings.webEnhancements = true

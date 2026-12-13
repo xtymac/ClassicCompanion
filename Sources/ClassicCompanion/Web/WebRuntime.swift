@@ -235,9 +235,23 @@ final class WebRuntime: NSObject {
         let world: World
 
         var contentWorld: WKContentWorld { world == .page ? .page : .defaultClient }
+        /// 真正注入的那一份：source 外面包上 onlyOnChatGPT(_:)。
+        var injectedSource: String { EnhancementScript.onlyOnChatGPT(source) }
+
+        /// 网页增强脚本只在 ChatGPT 主站的页面上做事：外面包一层判断，页面的 origin 不是 https://chatgpt.com 时整段不执行
+        /// （不加监听、不换 prototype 和全局函数、不加样式和按钮、不往应用发消息）。登记的用户脚本、applyEnhancementScripts() 里
+        /// 马上执行的、ensureEscapeScript() 加载完成后再注入的，都用包好的这一份。和 codeFontUserScript 里原来的判断一样比 origin，
+        /// 不比主机名后缀：chatgpt.com 的子域名、auth.openai.com、Google / Apple / Microsoft 等登录页都不算。
+        /// 这些脚本都是一整个 (() => { … })()，包进 if 的块里意思不变；后面接着的表达式（ensureEscapeScript 的就位检查）照常返回。
+        static func onlyOnChatGPT(_ source: String) -> String {
+            "if (location.origin === 'https://chatgpt.com') {\n" + source + "\n}"
+        }
     }
 
     /// 网页增强开着时注入的脚本，按注入顺序（applyEnhancementScripts() 只注入这些）。全部只注入主框架。
+    /// 每段都只在 origin 是 https://chatgpt.com 的页面上做事（注入的是 injectedSource，见 EnhancementScript.onlyOnChatGPT(_:)）：
+    /// 标签页里打开的登录页、登录弹窗（和这一页共用脚本登记，也注入）、别的网站和 chatgpt.com 的子域名上注入了也整段不执行。
+    /// 那些页面上原生仍会在网页里跑的几样，见 AdapterScripts.swift 文件头。
     /// 页面世界只有朗读播放器的两段（readAloudCleanStart、readAloudReleaseMediaKey）：官方页面朗读用的 audio 不在文档里，
     /// 隔离世界找不到它；要接住页面自己对它调用的 play()、pause()，只能在页面世界里换掉 HTMLMediaElement.prototype 上的方法
     /// （隔离世界里的 prototype 是另一份，换了页面也不用）。
@@ -289,12 +303,12 @@ final class WebRuntime: NSObject {
         }
         Self.removeInstalledEnhancements(from: webView, readAloudToo: false)
         for script in Self.enhancementScripts {
-            ucc.addUserScript(WKUserScript(source: script.source, injectionTime: script.injectionTime,
+            ucc.addUserScript(WKUserScript(source: script.injectedSource, injectionTime: script.injectionTime,
                                            forMainFrameOnly: true, in: script.contentWorld))
         }
-        // 已加载的页面立即生效（朗读的三段已经装着时是空操作：脚本自己认得已经装过）
+        // 已加载的页面立即生效（不是 https://chatgpt.com 的页面上什么都不做，见 onlyOnChatGPT(_:)；朗读的三段已经装着时是空操作：脚本自己认得已经装过）
         for script in Self.enhancementScripts {
-            webView.evaluateJavaScript(script.source, in: nil, in: script.contentWorld) { _ in }
+            webView.evaluateJavaScript(script.injectedSource, in: nil, in: script.contentWorld) { _ in }
         }
         // 控制条在 speakBlockUserScript 里：装好以后再把官方朗读的速度告诉它。
         applyReadAloudRate()
@@ -387,17 +401,20 @@ final class WebRuntime: NSObject {
     /// 0217 实测：真实页面中 Esc 脚本不存在（探针 esc=null）。atDocumentEnd 用户脚本可能错过替换脚本时已在进行的加载
     /// （启动和模式切换都会重装脚本）。每次主框架加载完成后再注入一次（脚本可重复注入），并记录是否就位；失败只记脚本自身的异常。
     /// 结果回来时已经关闭就不记（关闭以后这个运行时什么都不写）。
+    /// 和登记的脚本一样包上 EnhancementScript.onlyOnChatGPT(_:)：不是 https://chatgpt.com 的页面上不装，日志记“就位=false”。
     private func ensureEscapeScript() {
         guard settings.webEnhancements else { return }
         // 小窗藏按钮的样式同理：每次加载完成后再注入一次（可重复注入）。
-        webView.evaluateJavaScript(AdapterScripts.quickHideUserScript + "\n!!document.getElementById('cc-quick-hide')",
+        webView.evaluateJavaScript(EnhancementScript.onlyOnChatGPT(AdapterScripts.quickHideUserScript)
+                                   + "\n!!document.getElementById('cc-quick-hide')",
                                    in: nil, in: .defaultClient) { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self, !self.isClosed else { return }
                 if case .success(let value) = result { self.log("esc", "小窗藏按钮样式就位=\((value as? Bool) == true)") }
             }
         }
-        webView.evaluateJavaScript(AdapterScripts.escapeUserScript + "\ntypeof window.__ccRemoveEscape", in: nil, in: .defaultClient) { [weak self] result in
+        webView.evaluateJavaScript(EnhancementScript.onlyOnChatGPT(AdapterScripts.escapeUserScript) + "\ntypeof window.__ccRemoveEscape",
+                                   in: nil, in: .defaultClient) { [weak self] result in
             MainActor.assumeIsolated {
                 guard let self, !self.isClosed else { return }
                 switch result {
