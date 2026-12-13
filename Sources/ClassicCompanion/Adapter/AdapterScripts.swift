@@ -207,7 +207,7 @@ enum AdapterScripts {
       // 正在读的句子淡淡地标出来，正在读的词标得深一些。
       const WORD = NAME + '-word';
       const RULE = '::highlight(' + NAME + '){background-color:rgba(255,204,0,.2);}'
-        + '::highlight(' + WORD + '){background-color:rgba(255,204,0,.6);}';
+        + '::highlight(' + WORD + '){background-color:rgba(255,204,0,.9);color:#111;text-shadow:0 0 .6px #111;}';
       let sheet = null, style = null;
       try {
         sheet = new CSSStyleSheet();
@@ -245,17 +245,35 @@ enum AdapterScripts {
       // 只有语速，鼠标移上去向左多出暂停 / 继续（暂停着一直展开）；官方朗读不能跳句，停止用页面自己的按钮。
       // 语速两边都一样调：在这一条上滚滚轮一格 0.05 倍（往上滚加快，0.5 到 3 倍）；点倍数出一列常用倍数。
       // 两边的语速各记各的（一个是系统语音，一个是音频的播放速度）。
+      // 官方朗读：鼠标移上去时还多出后退、前进 10 秒（用户 12-09）；只能在已经收到的那段声音里跳。
+      const SEEK_SECONDS = 10;
+      const seekIcon = (forward) => {
+        const NS = 'http://www.w3.org/2000/svg';
+        const make = (name, attrs) => { const el = document.createElementNS(NS, name); for (const k in attrs) el.setAttribute(k, attrs[k]); return el; };
+        const svg = make('svg', { viewBox: '0 0 24 24', width: '18', height: '18', fill: 'none', stroke: 'currentColor',
+          'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' });
+        svg.style.cssText = 'display:block;margin:auto;pointer-events:none;';
+        const turn = make('g', forward ? { transform: 'translate(24,0) scale(-1,1)' } : {});
+        turn.appendChild(make('path', { d: 'M9 5H12A8 8 0 1 1 4.5 10.2' }));
+        turn.appendChild(make('path', { d: 'M12.2 1.9L9 5L12.2 8.1' }));
+        svg.appendChild(turn);
+        const text = make('text', { x: '12', y: '16', 'text-anchor': 'middle', 'font-size': '7.5', 'font-weight': '700',
+          'font-family': 'system-ui,sans-serif', fill: 'currentColor', stroke: 'none' });
+        text.textContent = String(SEEK_SECONDS);
+        svg.appendChild(text);
+        return svg;
+      };
       const PRESETS = [0.75, 1, 1.25, 1.5, 1.75, 2, 2.5], RATE_MIN = 0.5, RATE_MAX = 3, RATE_STEP = 0.05;
       const rateText = (r) => String(Math.round(r * 100) / 100) + '\\u00D7';
       const spoken = { label: rateText(1), value: 1 }, aloud = { label: rateText(1), value: 1 };
       let appPaused = false, inside = false, listed = false, travel = 0;
       const aloudState = () => document.documentElement.getAttribute('data-cc-read-aloud');
       const official = () => !mode && aloudState() !== null;
-      const prevBtn = barButton(bar, 'prev', '\\u00AB', 'Previous sentence', () => post({ type: 'readerPrev' }));
+      const prevBtn = barButton(bar, 'prev', '\\u00AB', 'Previous sentence', () => post(official() ? { type: 'readAloudSeek', seconds: -SEEK_SECONDS } : { type: 'readerPrev' }));
       const pauseBtn = barButton(bar, 'pause', '\\u275A\\u275A', 'Pause', () => post({ type: official() ? 'readAloudToggle' : 'readerPause' }));
       pauseBtn.style.cssText = BAR_BUTTON + 'min-width:0;padding:0;width:28px;overflow:hidden;white-space:nowrap;'
         + 'transition:width .18s cubic-bezier(.33,1,.68,1),opacity .18s;';
-      const nextBtn = barButton(bar, 'next', '\\u00BB', 'Next sentence', () => post({ type: 'readerNext' }));
+      const nextBtn = barButton(bar, 'next', '\\u00BB', 'Next sentence', () => post(official() ? { type: 'readAloudSeek', seconds: SEEK_SECONDS } : { type: 'readerNext' }));
       const where = document.createElement('span');
       where.style.cssText = 'padding:0 6px;opacity:.75;font-variant-numeric:tabular-nums;';
       bar.appendChild(where);
@@ -295,7 +313,18 @@ enum AdapterScripts {
         const paused = own ? appPaused : state === 'paused';
         const open = own || inside || paused || listed;
         const which = own ? spoken : aloud;
-        for (const el of [prevBtn, nextBtn, where, stopBtn]) el.style.display = own ? '' : 'none';
+        for (const el of [where, stopBtn]) el.style.display = own ? '' : 'none';
+        for (const el of [prevBtn, nextBtn]) el.style.display = own || open ? '' : 'none';
+        // 官方朗读的后退 / 前进用图标（用户 12-09：换成 icon）：带箭头的圆弧，中间是秒数。只在换状态时重画。
+        const face = own ? 'own' : 'seek';
+        if (prevBtn.dataset.face !== face) {
+            prevBtn.dataset.face = nextBtn.dataset.face = face;
+            prevBtn.textContent = own ? '\\u00AB' : '';
+            nextBtn.textContent = own ? '\\u00BB' : '';
+            if (!own) { prevBtn.appendChild(seekIcon(false)); nextBtn.appendChild(seekIcon(true)); }
+        }
+        prevBtn.setAttribute('aria-label', own ? 'Previous sentence' : 'Back ' + SEEK_SECONDS + ' seconds');
+        nextBtn.setAttribute('aria-label', own ? 'Next sentence' : 'Forward ' + SEEK_SECONDS + ' seconds');
         pauseBtn.textContent = paused ? '\\u25B6' : '\\u275A\\u275A';
         pauseBtn.setAttribute('aria-label', paused ? 'Continue' : 'Pause');
         pauseBtn.style.width = open ? '28px' : '0';
@@ -554,6 +583,7 @@ enum AdapterScripts {
       // 按钮出现在这条回答底下那排按钮（复制、分享……）的右边；点一下从头读这条回答，读的时候变成停止。
       // 那排按钮按“复制”的 data-testid 找。只加自己的按钮，不放进那一排里。
       const TURN = '[data-turn-key], [data-testid^="conversation-turn-"], article';
+      const CONTROLS = '.turn-action-controls';
       const ansBtn = document.createElement('button');
       ansBtn.id = 'cc-read-answer';
       ansBtn.type = 'button';
@@ -596,6 +626,13 @@ enum AdapterScripts {
           const found = answerIn(turn);
           if (found) return found;
         }
+        // 没有认出“回答”小标题（刚生成的回答可能还没有，没有验证过）：按最后一排回答的按钮找，它所在的那一轮（没有就是它的上一层）算回答。
+        const rows = document.querySelectorAll('main ' + CONTROLS);
+        for (let i = rows.length - 1; i >= 0 && i >= rows.length - 3; i--) {
+          if (!rows[i].getClientRects().length || rows[i].querySelectorAll('button').length < 3) continue;
+          const found = answerIn(rows[i].closest(TURN) || rows[i].parentElement);
+          if (found) return found;
+        }
         return null;
       };
       const placeAnswer = () => {
@@ -611,8 +648,28 @@ enum AdapterScripts {
         const after = (el) => !head || (head.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
         let rects = [];
         let copy = null;
-        for (const c of turn.querySelectorAll('[data-testid="copy-turn-action-button"]')) if (c.getClientRects().length && after(c)) copy = c;
-        if (copy) {
+        // 先按那一排自己的类名找（2026-12-09 在浏览器里的真实页面上看到的：复制、朗读、分享……都在 .turn-action-controls 里，
+        // 它在这一轮的最下面；用户消息也有一排，在“回答”小标题前面）。这一轮里没有时，认紧跟在这一轮下面的那一排。
+        let controls = null;
+        for (const c of turn.querySelectorAll(CONTROLS)) if (c.getClientRects().length && after(c)) controls = c;
+        if (!controls) {
+          for (const c of (turn.closest('main') || document).querySelectorAll(CONTROLS)) {
+            if (turn.contains(c) || !(turn.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING)) continue;
+            const cr = c.getBoundingClientRect();
+            if (cr.height && cr.top >= r.bottom - 8 && cr.top <= r.bottom + 56) controls = c;
+            break;
+          }
+        }
+        if (controls) {
+          for (const b of controls.querySelectorAll('button')) {
+            const br = b.getBoundingClientRect();
+            if (br.width && br.width <= 64 && br.height <= 44) rects.push(br);
+          }
+        }
+        if (rects.length) {
+        } else for (const c of turn.querySelectorAll('[data-testid="copy-turn-action-button"]')) if (c.getClientRects().length && after(c)) copy = c;
+        if (rects.length) {
+        } else if (copy) {
           let row = copy.parentElement;
           for (let n = 0; n < 3 && row.parentElement && row.querySelectorAll('button').length < 2; n++) row = row.parentElement;
           const c = copy.getBoundingClientRect();
@@ -623,11 +680,21 @@ enum AdapterScripts {
           }
         } else {
           const small = [];
-          for (const b of turn.querySelectorAll('button')) {
-            if (!after(b) || b.closest(TEXT + ', pre, table') || b.closest(CODE) || b.closest(SKIP)) continue;
+          // 那一排不一定在这一轮的元素里面（用户 12-09 的截图：按钮压在“复制”上，说明没找到那一排、落到了兜底的位置）：
+          // 这一轮里的按钮之外，紧挨在这一轮下沿底下（56 像素以内）、横向在这一轮范围里的小按钮也算。
+          const seen = new Set();
+          const take = (b, inside) => {
+            if (seen.has(b) || b === btn || b === ansBtn || bar.contains(b)) return;
+            seen.add(b);
+            if (b.closest(TEXT + ', pre, table') || b.closest(CODE) || b.closest(SKIP) || b.closest('form')) return;
             const br = b.getBoundingClientRect();
-            if (br.width && br.width <= 64 && br.height <= 44) small.push(br);
-          }
+            if (!br.width || br.width > 64 || br.height > 44) return;
+            if (!inside && (br.top < r.bottom - 8 || br.top > r.bottom + 56 || br.left < r.left - 8 || br.right > r.right + 8)) return;
+            small.push(br);
+          };
+          for (const b of turn.querySelectorAll('button')) if (after(b)) take(b, true);
+          const main = turn.closest('main');
+          if (main) for (const b of main.querySelectorAll('button')) if (!turn.contains(b)) take(b, false);
           if (small.length) {
             const lowest = Math.max(...small.map(x => x.top));
             const row = small.filter(x => Math.abs(x.top - lowest) < 8);
@@ -635,9 +702,10 @@ enum AdapterScripts {
             if (row.length >= 2 && lowest > r.bottom - 120) rects = row;
           }
         }
-        // 找不到那排按钮：放在这一轮的下面、和正文左边对齐。
-        let left = Math.max(2, first.getBoundingClientRect().left), top = r.bottom + 2;
-        if (rects.length) {
+        // 找不到那排按钮：不显示（原来放在这一轮下面、和正文左边对齐，结果压在 ChatGPT 自己的按钮上，用户 12-09）。
+        if (!rects.length) { ansBtn.style.display = 'none'; return; }
+        let left = 0, top = 0;
+        {
           // 放在这一排的最右边、同一行（不插进 ChatGPT 自己的那一排里，只是挨着它）。
           left = Math.min(Math.max(...rects.map(x => x.right)) + 6, innerWidth - 30);
           top = rects[0].top + (rects[0].height - 24) / 2;
@@ -1055,6 +1123,7 @@ enum AdapterScripts {
       };
       const RATE = Symbol.for('cc.readAloudRate');
       const TOGGLE = Symbol.for('cc.readAloudToggle');
+      const SEEK = Symbol.for('cc.readAloudSeek');
       const sounding = (state) => {
         try {
           if (state) document.documentElement.setAttribute('data-cc-read-aloud', state);
@@ -1113,6 +1182,15 @@ enum AdapterScripts {
         else Reflect.apply(pause, last, []);
         return true;
       };
+      // 小控制条的后退 / 前进几秒：只在已经收到的那段声音里跳（朗读是边收边播的，还没收到的跳不过去）。
+      window[SEEK] = (seconds) => {
+        if (!on || !last || last.isConnected || last.ended || !Number.isFinite(seconds)) return false;
+        const b = last.buffered;
+        const lo = b.length ? b.start(0) : 0, hi = b.length ? b.end(b.length - 1) : last.duration;
+        if (!Number.isFinite(hi)) return false;
+        last.currentTime = Math.min(Math.max(last.currentTime + seconds, lo), Math.max(lo, hi - 0.3));
+        return true;
+      };
       window[RATE] = (r) => {
         if (!(r >= 0.5 && r <= 3)) return false;
         rate = r;
@@ -1136,6 +1214,7 @@ enum AdapterScripts {
         last = null;
         delete window[RATE];
         delete window[TOGGLE];
+        delete window[SEEK];
         sounding(null);
         held = null;
         delete window[HOLD];

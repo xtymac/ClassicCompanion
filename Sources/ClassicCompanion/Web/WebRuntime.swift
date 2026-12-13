@@ -125,12 +125,13 @@ final class WebRuntime: NSObject {
         case "readerStart": return body.count == 4 && body["segments"] is [String] && body["index"] is Int && body["root"] is String
         case "readerJump": return body.count == 2 && body["index"] is Int
         case "readAloudRateSet", "readerRateSet": return body.count == 2 && body["rate"] is Double
+        case "readAloudSeek": return body.count == 2 && body["seconds"] is Double
         default: return false
         }
     }
 
     /// 消息桥白名单
-    private static let allowedMessageTypes: Set<String> = Set(["escape", "readAloudStart", "readAloudRateSet", "readAloudToggle", "composerTuck", "composerTuckIdle", "speakBlock", "speakBlockStop",
+    private static let allowedMessageTypes: Set<String> = Set(["escape", "readAloudStart", "readAloudRateSet", "readAloudToggle", "readAloudSeek", "composerTuck", "composerTuckIdle", "speakBlock", "speakBlockStop",
         "readerStart", "readerJump", "readerPause", "readerNext", "readerPrev", "readerRateSet", "readerStop", "readerEmpty", "readerError",
                                                                  "blurToNone", "blurToBody", "blurToField", "blurToOther"])
         .union(composerShowReasons.keys.map { "composerShow" + $0 })
@@ -1443,6 +1444,10 @@ extension WebRuntime: WKScriptMessageHandler {
             // 用户点了页面上控制条的暂停 / 继续：交给页面环境里的脚本去停、去接着播。
             guard settings.webEnhancements else { return }
             webView.evaluateJavaScript("window[Symbol.for('cc.readAloudToggle')]?.()", in: nil, in: .page) { _ in }
+        case "readAloudSeek":
+            // 用户点了控制条上的后退 / 前进几秒：交给页面环境里的脚本在已经收到的声音里跳。
+            guard settings.webEnhancements, let seconds = body["seconds"] as? Double, abs(seconds) <= 60 else { return }
+            webView.evaluateJavaScript("window[Symbol.for('cc.readAloudSeek')]?.(\(seconds))", in: nil, in: .page) { _ in }
         case "readAloudRateSet":
             // 用户在页面上的控制条里换了官方朗读速度（滚轮或点常用倍数）：所有标签页一起换。
             guard settings.webEnhancements, let rate = body["rate"] as? Double else { return }
