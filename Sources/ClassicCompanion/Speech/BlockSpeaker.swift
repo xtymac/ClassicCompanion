@@ -28,12 +28,41 @@ final class BlockSpeaker: NSObject {
     /// 系统的“朗读所选内容”服务（TextEdit 右键“语音 → 开始朗读”用的那个，NSTextView.startSpeaking）：只有它按语言自动
     /// 换成用户在系统里选的语音，中文 Siri 的短句也读得出来（用户 12-08 在 TextEdit 和签名的测试程序里听过；
     /// NSSpeechSynthesizer、AVSpeechSynthesizer 两个接口都做不到：前者配中文 Siri 时短句不出声，后者取不到 Siri 语音）。
-    /// 它只有开始、停止、在不在读：语速跟系统设置走，没有暂停（暂停 = 停下，继续时这一句从头读），不报读到哪个词。
+    /// 它只有开始、停止、在不在读：没有暂停（暂停 = 停下，继续时这一句从头读），不报读到哪个词。
+    /// 语速它跟系统设置走：控制条的语速写进系统“朗读内容”里各语言语音的语速（用户 12-09：改系统设置没有关系；
+    /// 实测写进去以后下一句就按新语速读）。这是系统的设置，别的应用的朗读也跟着变。
     private let selectionView = NSTextView(frame: .zero)
     private var selectionSpeaking = false
-    private var selectionTimer: Timer?
+    /// 每交一句加一：问“还在不在读”是在后台线程问的（它要等系统服务回话，在主线程问会卡住界面，用户 12-09：一开始很卡），
+    /// 回话回来时已经换了句子的就不算。
+    private var selectionRound = 0
+    private static let selectionQueue = DispatchQueue(label: "classiccompanion.speech.poll", qos: .userInitiated)
     private var selectionStarted = Date.distantPast
     private var selectionHeard = false
+    /// 系统“朗读内容”的控制器（桌面上那个带暂停、停止的小窗）也能管这条路上的朗读（用户 12-11：点了暂停或停止，
+    /// 马上又接着读）。系统不告诉应用用户点了什么，2026-12-13 实测（签名的测试程序，工具点控制器）只有这些可看：
+    /// - 点暂停：变成“没在读”，控制器留着；点继续又变回“在读”。
+    /// - 点停止：变成“没在读”，控制器约 0.3 秒后消失。
+    /// - 一句自然读完：变成“没在读”，控制器约 0.3 到 0.5 秒后消失——和点停止分不开。
+    /// 所以：“没在读”以后控制器一直留着（0.9 秒）就是暂停；控制器消失的，只有这一句明显没读够时间才当作被停下
+    /// （两种都算暂停：控制条变成暂停，点继续从这一句开头读）。为了不在每句之间都等，读够了估计时间的直接接下一句。
+    private var selectionHeardAt = Date.distantPast
+    private var selectionQuietSince: Date?
+    /// 这一句中途被控制器暂停又继续过：读了多久就不准了，不拿来估时间。
+    private var selectionInterrupted = false
+    /// 被系统控制器暂停着（系统那边还留着这一句，点它的继续会接着读）。
+    private var controllerPaused = false
+    private var selectionCount = 0
+    private var selectionKey = ""
+    /// 各语言在各语速下每个字符大约读多久（秒），从自然读完的句子里学来。
+    private var selectionPace: [String: Double] = [:]
+    /// 开始读之前那一层就已经有系统辅助功能的窗口（不是朗读带出来的）：控制器在不在就看不准了，这一轮不看它，照老办法读。
+    private var selectionIgnoresController = false
+    /// 整段交给系统、由系统的控制器来管（用户 12-13：应用的控制条和系统的控制器同时出现会打架——应用这边调语速没反应，
+    /// 系统那边再调又叠加得过快；系统语音直接交给系统控制）。这时剩下的文字一次交出去，暂停、停止、语速、前后跳都是
+    /// 系统控制器的事：应用不出控制条、不改系统语速、不标读到哪一句，只等它读完或被停下。
+    /// 用户在系统设置里关掉了控制器（开始读半秒还没出现）：退回一句一句读，用应用自己的控制条。
+    private var handedOver = false
     /// 测试用：定死走不走系统的朗读服务，不看这台机器的设置。
     var followSystemSpeech: Bool?
     /// 正在读的内容来自哪个网页视图：读到哪一段、读完或停下都告诉它。
@@ -100,6 +129,9 @@ final class BlockSpeaker: NSObject {
         paused = false
         stalled = false
         overall = Self.language(of: segments.prefix(60).joined(separator: "\n"))
+        if followSystemSpeech ?? Self.followsSystemSpeech(), !selectionSpeaking, !Self.systemServiceIsSpeaking() {
+            selectionIgnoresController = Self.speechControllerIsShown()
+        }
         readAloud(webView, "hold")
         return startSegment()
     }
@@ -123,16 +155,41 @@ final class BlockSpeaker: NSObject {
             // - 认不出语言：交给系统语音，不指定，让系统自己挑。
             if followSystemSpeech ?? Self.followsSystemSpeech() {
                 offset = 0
+                handedOver = !selectionIgnoresController
+                if handedOver {
+                    // 以前的版本把控制条的语速写进过系统设置：改回正常一次，之后语速只归系统管（控制器上的倍数、系统设置里的滑块）。
+                    if !UserDefaults.standard.bool(forKey: "systemSpeechRateHandedBack") {
+                        Self.writeSystemSpeechRate(1)
+                        UserDefaults.standard.set(true, forKey: "systemSpeechRateHandedBack")
+                    }
+                    selectionView.string = segments[index...].map(Self.speakable).joined(separator: "\n")
+                    selectionView.startSpeaking(nil)
+                    selectionSpeaking = true
+                    selectionStarted = Date()
+                    selectionHeard = false
+                    selectionRound += 1
+                    selectionAsk(selectionRound)
+                    notify()
+                    return "系统朗读服务（交给系统控制器）"
+                }
+                Self.writeSystemSpeechRate(rate)
                 selectionView.string = whole
                 selectionView.startSpeaking(nil)
                 selectionSpeaking = true
                 selectionStarted = Date()
                 selectionHeard = false
-                selectionTimer?.invalidate()
-                selectionTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.selectionPoll() }
-                }
+                selectionQuietSince = nil
+                selectionInterrupted = false
+                controllerPaused = false
+                selectionCount = whole.utf16.count
+                selectionKey = "\(language?.rawValue ?? "?")@\(Self.rateLabel(rate))"
+                selectionRound += 1
+                selectionAsk(selectionRound)
                 notify()
+                // 这条路不报读到哪个词：把整句当成“读到的词”标出来，不然只剩很淡的整句底色（用户 12-09：没有高亮了）。
+                if reader, let webView {
+                    webView.evaluateJavaScript("window.__ccReaderWord?.(\(index),0,\(whole.utf16.count))", in: nil, in: .defaultClient) { _ in }
+                }
                 return "系统朗读服务"
             }
             let chosen = language.flatMap(Self.systemVoiceID(for:))
@@ -172,23 +229,130 @@ final class BlockSpeaker: NSObject {
         }
         if selectionSpeaking {
             selectionSpeaking = false
-            selectionTimer?.invalidate()
-            selectionTimer = nil
+            controllerPaused = false
+            handedOver = false
+            selectionRound += 1
             selectionView.stopSpeaking(nil)
         }
     }
 
-    /// 系统的朗读服务不回话，隔一会儿问一次还在不在读：读过、现在不读了，就是这一句读完了。
-    /// 一直没开始（1.5 秒）也当读完，接下一句，不卡住。
-    private func selectionPoll() {
-        guard selectionSpeaking else { return }
-        let speaking = (NSApp.responds(to: Selector(("isSpeaking"))) ? NSApp.value(forKey: "isSpeaking") as? Bool : nil) ?? false
-        if speaking { selectionHeard = true; return }
-        guard selectionHeard || Date().timeIntervalSince(selectionStarted) > 1.5 else { return }
-        selectionSpeaking = false
-        selectionTimer?.invalidate()
-        selectionTimer = nil
-        advance()
+    /// 系统的朗读服务不回话，隔一会儿问一次还在不在读（不在读时顺便看控制器还在不在）。
+    private func selectionAsk(_ round: Int) {
+        Self.selectionQueue.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            let speaking = Self.systemServiceIsSpeaking()
+            let controller = Self.speechControllerIsShown()
+            DispatchQueue.main.async { MainActor.assumeIsolated {
+                guard let self else { return }
+                self.selectionPoll(round, speaking: speaking, controller: controller && !self.selectionIgnoresController)
+            } }
+        }
+    }
+
+    /// 系统的朗读服务现在在不在读（NSApplication 的 isSpeaking，没有写进文档；问不到当作没在读）。可以在后台线程问。
+    nonisolated static func systemServiceIsSpeaking() -> Bool {
+        let app: NSObject = NSApplication.shared
+        guard app.responds(to: Selector(("isSpeaking"))) else { return false }
+        return (app.value(forKey: "isSpeaking") as? Bool) ?? false
+    }
+
+    /// 系统“朗读内容”的控制器在不在屏幕上（它是系统辅助功能进程的一个浮在最上层的窗口；只看是谁的窗口、在哪一层，
+    /// 不读窗口内容，不需要屏幕录制权限）。用户在系统设置里关掉了控制器的话一直是不在。可以在后台线程问。
+    nonisolated static func speechControllerIsShown() -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.contains { window in
+            guard (window[kCGWindowLayer as String] as? Int) == 3000,
+                  let pid = window[kCGWindowOwnerPID as String] as? Int32 else { return false }
+            return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.accessibility.AXVisualSupportAgent"
+        }
+    }
+
+    /// 一句停下来以后怎么办（纯判断，测试用得到）。spoke：这一句读了多久；waited：停下来以后等了多久；
+    /// estimate：估计这一句要读多久（没学到过是 nil）。
+    enum SelectionVerdict: Equatable { case wait, finished, paused, stopped }
+    nonisolated static func selectionVerdict(controller: Bool, spoke: Double, waited: Double, estimate: Double?) -> SelectionVerdict {
+        if controller {
+            // 读够了时间：自然读完，不等控制器消失，直接接下一句。
+            if let estimate, spoke >= estimate * 0.8 { return .finished }
+            return waited > 0.9 ? .paused : .wait
+        }
+        // 一停下来控制器就不在：用户没开控制器，只可能是读完了。
+        guard waited > 0 else { return .finished }
+        // 控制器是等了一会儿才消失的：自然读完和点停止都这样。只有明显没读够（估计 2 秒以上的句子读了不到一半）才当作被停下。
+        if let estimate, estimate >= 2, spoke < estimate * 0.5 { return .stopped }
+        return .finished
+    }
+
+    private func selectionPoll(_ round: Int, speaking: Bool, controller: Bool) {
+        guard selectionSpeaking, round == selectionRound else { return }
+        let now = Date()
+        if handedOver {
+            if speaking {
+                if !selectionHeard { selectionHeard = true; selectionHeardAt = now }
+                if !controller, now.timeIntervalSince(selectionHeardAt) > 0.5 {
+                    // 没有系统控制器可用：退回应用自己管。
+                    selectionIgnoresController = true
+                    halt()
+                    _ = startSegment()
+                    return
+                }
+                selectionAsk(round)
+            } else if !selectionHeard {
+                if now.timeIntervalSince(selectionStarted) > 1.5 { selectionSpeaking = false; finishAll() } else { selectionAsk(round) }
+            } else if controller {
+                // 没在读、控制器还在：用户在控制器上暂停着，等。
+                selectionAsk(round)
+            } else {
+                // 控制器消失：读完了，或者用户点了停止。
+                selectionSpeaking = false
+                finishAll()
+            }
+            return
+        }
+        if speaking {
+            if !selectionHeard { selectionHeard = true; selectionHeardAt = now }
+            if selectionQuietSince != nil { selectionQuietSince = nil; selectionInterrupted = true }
+            // 用户在系统控制器上点了继续：系统接着读这一句，控制条跟着回到在读。
+            if controllerPaused { controllerPaused = false; paused = false; stalled = false; notify() }
+            selectionAsk(round)
+            return
+        }
+        guard selectionHeard else {
+            // 一直没开始（1.5 秒）也当读完，接下一句，不卡住。
+            if now.timeIntervalSince(selectionStarted) > 1.5 { selectionSpeaking = false; advance() } else { selectionAsk(round) }
+            return
+        }
+        if controllerPaused {
+            // 暂停着控制器消失了：用户点了它的停止，系统那边这一句没有了；控制条留在暂停，点继续从这一句开头读。
+            if controller { selectionAsk(round) } else { selectionSpeaking = false; controllerPaused = false; selectionRound += 1 }
+            return
+        }
+        let quiet = selectionQuietSince ?? now
+        selectionQuietSince = quiet
+        let spoke = quiet.timeIntervalSince(selectionHeardAt)
+        let estimate = selectionInterrupted ? nil : selectionPace[selectionKey].map { $0 * Double(selectionCount) }
+        switch Self.selectionVerdict(controller: controller, spoke: spoke, waited: now.timeIntervalSince(quiet), estimate: estimate) {
+        case .wait:
+            selectionAsk(round)
+        case .finished:
+            if !selectionInterrupted, selectionCount >= 8 {
+                let pace = spoke / Double(selectionCount)
+                selectionPace[selectionKey] = selectionPace[selectionKey].map { $0 * 0.6 + pace * 0.4 } ?? pace
+            }
+            selectionSpeaking = false
+            advance()
+        case .paused:
+            controllerPaused = true
+            paused = true
+            stalled = true
+            notify()
+            selectionAsk(round)
+        case .stopped:
+            selectionSpeaking = false
+            selectionRound += 1
+            paused = true
+            stalled = true
+            notify()
+        }
     }
 
     /// 停下。resumeReadAloud：给它让路的官方朗读要不要从原处继续（用户点停止：继续；用户另开了官方朗读、
@@ -286,8 +450,9 @@ final class BlockSpeaker: NSObject {
         rate = new
         UserDefaults.standard.set(rate, forKey: Self.rateKey)
         guard webView === from else { notify(from); return }
-        // 系统的朗读服务的语速跟系统设置走，这里改不了：不打断正在读的这一句。
-        if selectionSpeaking { notify(); return }
+        // 系统的朗读服务不报读到哪里，没法从读到的地方接着读：不打断这一句（用户 12-09：调速度时不要重读这一句），
+        // 新语速先写进系统设置，从下一句起生效。
+        if selectionSpeaking { if !handedOver { Self.writeSystemSpeechRate(rate) }; notify(); return }
         // 正在读的这一段：从刚读到的词起用新语速接着读。
         let at = lastLocation
         halt()
@@ -319,7 +484,7 @@ final class BlockSpeaker: NSObject {
     /// 告诉页面脚本现在的状态（在读什么、第几段、暂停没有、语速），它据此画按钮、控制条和高亮。
     private func notify(_ target: WKWebView? = nil) {
         guard let target = target ?? webView else { return }
-        let mode = webView == nil ? "null" : (reader ? "'reader'" : "'block'")
+        let mode = webView == nil || handedOver ? "null" : (reader ? "'reader'" : "'block'")
         let state = "{mode:\(mode),index:\(index),count:\(segments.count),paused:\(paused),rate:'\(Self.rateLabel(rate))'}"
         target.evaluateJavaScript("window.__ccReaderState?.(\(state))", in: nil, in: .defaultClient) { _ in }
     }
@@ -401,6 +566,30 @@ final class BlockSpeaker: NSObject {
         if NSClassFromString("XCTestCase") != nil { return false }
         let chosen = CFPreferencesCopyAppValue("SpokenContentDefaultVoiceSelectionsByLanguage" as CFString, "com.apple.Accessibility" as CFString)
         return !((chosen as? [Any]) ?? []).isEmpty
+    }
+
+    /// 把语速档位写进系统“朗读内容”里每个语言的语音设置（和系统设置里那个语速滑块是同一项，0.5 是正常语速）。
+    /// 已经是这个值就不写。
+    nonisolated static func writeSystemSpeechRate(_ rate: Double) {
+        let key = "SpokenContentDefaultVoiceSelectionsByLanguage" as CFString, domain = "com.apple.Accessibility" as CFString
+        guard let current = CFPreferencesCopyAppValue(key, domain) as? [Any],
+              let changed = selections(current, withRate: Double(utteranceRate(rate))) else { return }
+        CFPreferencesSetAppValue(key, changed as CFArray, domain)
+        CFPreferencesAppSynchronize(domain)
+    }
+
+    /// 各语言的语音设置里的语速都换成 value（两位小数）；本来就都是这个值时是 nil。别的内容原样留着。
+    nonisolated static func selections(_ selections: [Any], withRate value: Double) -> [Any]? {
+        let value = (value * 100).rounded() / 100
+        var changed = false
+        let result = selections.map { item -> Any in
+            guard var entry = item as? [String: Any], entry["voiceId"] != nil else { return item }
+            if let old = entry["rate"] as? Double, abs(old - value) < 0.005 { return item }
+            entry["rate"] = value
+            changed = true
+            return entry
+        }
+        return changed ? result : nil
     }
 
     /// 系统存的“各语言选的语音”：一个语言代码、一项设置交替排（cmn 是普通话，yue 是粤语，其余是 ja、en 这样的代码）。
