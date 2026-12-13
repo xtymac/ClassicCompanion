@@ -2,13 +2,18 @@
 // 除下面两段以外，脚本都运行在 WKContentWorld.defaultClient（隔离世界）：与网页共享 DOM，但网页脚本无法读取或篡改这里的变量和函数。
 // 例外：readAloudCleanStartUserScript 和 readAloudReleaseMediaKeyUserScript 运行在 WKContentWorld.page（页面世界）。
 // 官方页面朗读用的 audio 不在文档里，只能在页面世界里换掉 HTMLMediaElement.prototype 的 play()/pause() 来接住它；
-// 网页自己的脚本看得见、也改得了这两段装的包装。它们只看、只改这个播放器：播放时机、静音、播放速度，用户点控制条时的暂停、继续和
-// 前后跳 10 秒，应用自己朗读时让它先停、读完再继续；另在 html 上记一个属性 data-cc-read-aloud（playing / paused）给控制条看，
-// 网页也看得见。不读正文，不发请求，不往原生发消息（消息桥只在隔离世界注册）。应用调它们装在 window 上的 Symbol.for('cc.…')
-// 函数时只传一个数字或一个固定的词。注入哪几段、在哪个世界，见 WebRuntime.enhancementScripts。
+// 网页自己的脚本看得见、也改得了这两段装的包装。它们靠特征认播放器，页面上别的符合特征的 audio 也会被管到：
+// 调用 play() 时不在文档里的 audio（普通的 new Audio() 也算）会在播完或页面停止后被静音、下次播放前恢复；来源是 MediaSource
+// 地址、还没开始的 audio，play() 会等到能播（最多 8 秒）。改的只是这种 audio 的播放时机、静音、系统暂停让不让页面看到和播放速度，
+// 以及用户点控制条时的暂停、继续和前后跳 10 秒、应用自己朗读时让它先停再继续；另在 html 上记一个属性 data-cc-read-aloud
+// （playing / paused）给控制条看，网页也看得见。不读正文，不发请求，不往原生发消息（消息桥只在隔离世界注册）。
+// 应用调它们装在 window 上的 Symbol.for('cc.…') 函数时只传一个数字或一个固定的词。关掉网页增强时换回原来的函数和 1 倍速，
+// 已经管过的 audio 上的监听留到元素被丢弃或页面重新加载（只剩“下次播放时去掉自己加的静音”还起作用）；还在播的那个 audio
+// 记在 window[Symbol.for('cc.readAloudLast')] 上，再打开时接回来。注入哪几段、在哪个世界、匹配什么，见 WebRuntime.enhancementScripts。
 // 注入的脚本里，把网页正文交给应用的只有 speakBlockUserScript（隔离世界）：只在用户点它加的朗读按钮、或在右键菜单选“从这里朗读”时，
 // 把那一块代码或表格、或从那一段到这条回答结束的文字用 readerStart 消息交给应用；应用只放在内存里交给系统语音读（BlockSpeaker），
-// 日志只写段数和语音，不存盘、不发到网络。平时（鼠标移动、滚动、每 1.5 秒看一眼最后一条回答）它只看元素和位置来摆按钮，不取文字。
+// 日志只写段数、从第几段、认回答用的选择器和用的语音（不写文字），不存盘、不发到网络。
+// 平时（鼠标移动、滚动、每 1.5 秒看一眼最后一条回答）它只看元素和位置来摆按钮，不取文字。
 // 另外，读浏览器标识（WebRuntime.init 里的 navigator.userAgent）没指定世界，也在页面世界里运行，只读这一个字符串。
 // 选择器均为对当前官方网页的假设，必须经 Phase 0 实测确认；无法确认时返回 "unrecognized"，由原生层禁用相应功能。
 
@@ -1078,7 +1083,9 @@ enum AdapterScripts {
     /// 3. 给代码块、表格的朗读让路（用户 12-04，见 speakBlockUserScript）：应用调 window[Symbol.for('cc.readAloudHold')]：
     ///    'hold' 把正在播的朗读暂停（和播放键暂停一样，页面看不到）；'resume' 让它从原处继续；'drop' 只忘掉、不继续。
     ///    暂停期间页面自己停止或换了内容：忘掉，'resume' 什么都不做。
-    /// 只管朗读用的播放器：它是不在文档里的 audio。文档里的 audio（普通播放器）和 video 一律不碰，它们的 pause 事件照常送达。
+    /// 认的是“不在文档里的 audio”：朗读用的播放器是这样，页面里别的 new Audio() 也是这样，一样会被管到。
+    /// 文档里的 audio（普通播放器）和 video 一律不碰，它们的 pause 事件照常送达。
+    /// 还原以后，已经管过的 audio 上的监听还在：暂停、播完的不再做事，播放的仍会在下次播放时去掉这里加的静音。
     /// 页面调用过几次 pause() 就放行几个 pause 事件（按次数记，不靠 play 事件清除：play() 之后马上 pause() 时，
     /// 先排队的 play 事件会在 pause 事件之前到）。只动自己静音过的 audio，页面自己设的静音不碰。
     /// 跑在页面自己的环境里（朗读用的播放器不在文档里，只能在这里接住 play() 和 pause()）。不读正文、地址和音频内容。
