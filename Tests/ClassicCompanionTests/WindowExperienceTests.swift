@@ -109,12 +109,55 @@ final class WindowExperienceTests: XCTestCase {
     @MainActor func testResizingFullWindowByHandIsRemembered() {
         let controller = makeController()
         controller.fullSizes = FullWindowSizeStore(defaults: makeDefaults(), minimumWidth: 900)
+        controller.mouseButtonIsDown = { true }
         controller.show(mode: .full)
         let window = controller.window!
         controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification))
         window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1000, height: 700)), display: false)
         controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification))
         XCTAssertEqual(controller.fullSizes.size, NSSize(width: 1000, height: 700))
+    }
+
+    /// 用户 2026-12-07：按钮切到完整窗口变成了半个屏幕宽、全屏高。系统平铺也发 live resize 通知，开始时没按着鼠标。
+    @MainActor func testSystemTilingIsNotRememberedAsTheFullSize() throws {
+        let controller = makeController()
+        controller.fullSizes = FullWindowSizeStore(defaults: makeDefaults(), minimumWidth: 900)
+        controller.mouseButtonIsDown = { false }
+        controller.show(mode: .full)
+        let window = try XCTUnwrap(controller.window)
+        controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification))
+        window.setFrame(NSRect(origin: window.frame.origin, size: NSSize(width: 1000, height: 700)), display: false)
+        controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification))
+        XCTAssertNil(controller.fullSizes.size)
+    }
+
+    /// 按着鼠标拖成了平铺的样子（拖到屏幕边松手，系统接着平铺）：也不记。
+    @MainActor func testDraggingIntoATiledShapeIsNotRemembered() throws {
+        let controller = makeController()
+        controller.fullSizes = FullWindowSizeStore(defaults: makeDefaults(), minimumWidth: 900)
+        controller.mouseButtonIsDown = { true }
+        controller.show(mode: .full)
+        let window = try XCTUnwrap(controller.window)
+        let visible = try XCTUnwrap(window.screen).visibleFrame
+        try XCTSkipIf(visible.width / 2 < 900, "屏幕太窄，半屏宽不到完整窗口的最小宽度")
+        controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification))
+        window.setFrame(NSRect(x: visible.minX, y: visible.minY, width: visible.width / 2, height: visible.height), display: false)
+        controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification))
+        XCTAssertNil(controller.fullSizes.size)
+    }
+
+    func testTiledShapes() {
+        let visible = NSRect(x: 0, y: 77, width: 3840, height: 1513)
+        // 左半、右半、整个、左上四分之一、留边距的右半。
+        XCTAssertTrue(ChatWindowController.looksTiled(NSRect(x: 0, y: 77, width: 1920, height: 1513), in: visible))
+        XCTAssertTrue(ChatWindowController.looksTiled(NSRect(x: 1920, y: 77, width: 1920, height: 1513), in: visible))
+        XCTAssertTrue(ChatWindowController.looksTiled(visible, in: visible))
+        XCTAssertTrue(ChatWindowController.looksTiled(NSRect(x: 0, y: 833.5, width: 1920, height: 756.5), in: visible))
+        XCTAssertTrue(ChatWindowController.looksTiled(NSRect(x: 1928, y: 85, width: 1904, height: 1497), in: visible))
+        // 用户自己拖出来的大小：不贴边，或者大小不是一半/整个。
+        XCTAssertFalse(ChatWindowController.looksTiled(NSRect(x: 600, y: 200, width: 1280, height: 900), in: visible))
+        XCTAssertFalse(ChatWindowController.looksTiled(NSRect(x: 0, y: 77, width: 1280, height: 1513), in: visible))
+        XCTAssertFalse(ChatWindowController.looksTiled(NSRect(x: 500, y: 77, width: 1920, height: 1513), in: visible))
     }
 
     /// 切模式的缩放动画也会发 live resize 通知。它不是手动调整，小屏收窄后的尺寸尤其不能被记住。
