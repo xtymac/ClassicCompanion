@@ -19,15 +19,16 @@
 // （WebRuntime.EnhancementScript.onlyOnChatGPT），标签页里打开的登录页（auth.openai.com、Google、Apple、Microsoft 等）、登录弹窗、
 // 别的网站和 chatgpt.com 的子域名上整段不执行：不加监听、不换 prototype、不加样式和按钮、不发消息，这些页面的文字也就到不了应用。
 // 这些页面上原生仍会在网页里跑的只有：读浏览器标识（建网页视图时一次，那时还没有页面）；标签页自己的页面加载完成后，
-// Esc 脚本和小窗藏按钮样式的就位检查（只看那个函数、那个样式在不在）和 3 秒后的渲染自检（网页增强开着时；读 readyState、
-// 元素总数和 visibilityState），以及把朗读速度告诉页面（WebRuntime.applyReadAloudRate，网页增强开着时：隔离世界里的
-// __ccReadAloudSpeed 这里没有；页面世界里调 window[Symbol.for('cc.readAloudRate')]，只传速度这个数字——别的网站上这个名字
-// 没人占，网站自己在这个名字下放了函数的话会收到这个数字）；应用自己的朗读还在读时这一页换成了别的网站：BlockSpeaker 告诉页面
-// 读到哪（__ccReaderState、__ccReaderWord，隔离世界里这里没有）和让路的播放器（页面世界 Symbol.for('cc.readAloudHold')，只传
-// 'resume' 或 'drop'）；切换窗口大小、模式、标签页时等网页排版和画好（layoutReadyScript、paintedScript，只读宽度和帧时间）；
-// 右键菜单的“拷贝图像”（“从这里朗读”只在 chatgpt.com 的页面上加进菜单）。这几样都只对标签页自己的网页视图，登录弹窗里不跑。
+// Esc 脚本和小窗藏按钮样式的就位检查（只看那个函数、那个样式在不在），以及把朗读速度告诉页面（WebRuntime.applyReadAloudRate，
+// 网页增强开着时：隔离世界里的 __ccReadAloudSpeed 这里没有；页面世界里调 window[Symbol.for('cc.readAloudRate')]，只传速度
+// 这个数字——别的网站上这个名字没人占，网站自己在这个名字下放了函数的话会收到这个数字）；应用自己的朗读还在读时这一页换成了
+// 别的网站：BlockSpeaker 告诉页面读到哪（__ccReaderState、__ccReaderWord，隔离世界里这里没有）和让路的播放器（页面世界
+// Symbol.for('cc.readAloudHold')，只传 'resume' 或 'drop'）；切换窗口大小、模式、标签页时等网页排版和画好（layoutReadyScript、
+// paintedScript，只读宽度和帧时间）；右键菜单的“拷贝图像”（“从这里朗读”只在 chatgpt.com 的页面上加进菜单）。
+// 这几样都只对标签页自己的网页视图，登录弹窗里不跑。
 // 调用增强脚本装的函数的那几次（阅读位置 __ccReadingHold、放出输入框 __ccAutoHide、关掉网页增强时的还原函数）在这些页面上
-// 找不到函数，什么都不做。
+// 找不到函数，什么都不做。加载完成 3 秒后的渲染自检（网页增强开着时；读 readyState、元素总数和 visibilityState）
+// 只在地址是 https://chatgpt.com 的页面上做（WebRuntime.runRenderCheck）。
 // 适配器的脚本（探测、聚焦输入框、新对话、⌘B、诊断窗口的采集和实验）都先确认是 chatgpt.com 的页面（ChatGPTAdapter.onChatPage）。
 // 选择器均为对当前官方网页的假设，必须经 Phase 0 实测确认；认不出时脚本返回“没找到”（例如 conversationShown 的 "none"、
 // focusInput 的 input-not-found），原生层就不做相应的事。
