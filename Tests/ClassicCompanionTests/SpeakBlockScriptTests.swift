@@ -173,4 +173,39 @@ final class SpeakBlockScriptTests: XCTestCase {
         XCTAssertEqual(BlockSpeaker.parts(of: long + "\n" + long), [long, long])
         XCTAssertEqual(BlockSpeaker.parts(of: " \n "), [])
     }
+
+    /// 写进系统朗读设置的语速：每个语言的语音都换，别的内容不动；已经是这个值就不用写。
+    func testSystemSpeechRateIsWrittenIntoEveryVoiceSelection() throws {
+        let list: [Any] = ["cmn", ["voiceId": "a", "boundLanguage": "cmn", "rate": 0.55], "en", ["voiceId": "b"]]
+        let changed = try XCTUnwrap(BlockSpeaker.selections(list, withRate: 0.6))
+        XCTAssertEqual(changed[0] as? String, "cmn")
+        XCTAssertEqual((changed[1] as? [String: Any])?["rate"] as? Double, 0.6)
+        XCTAssertEqual((changed[1] as? [String: Any])?["boundLanguage"] as? String, "cmn")
+        XCTAssertEqual((changed[3] as? [String: Any])?["rate"] as? Double, 0.6)
+        XCTAssertNil(BlockSpeaker.selections(changed, withRate: 0.6))
+    }
+
+    /// 系统控制器上的暂停、停止（用户 12-11：点了以后马上又接着读）。数字来自 2026-12-13 的实测。
+    func testSystemControllerPauseAndStopAreNotTakenForTheEndOfASentence() {
+        typealias V = BlockSpeaker.SelectionVerdict
+        func verdict(_ controller: Bool, _ spoke: Double, _ waited: Double, _ estimate: Double?) -> V {
+            BlockSpeaker.selectionVerdict(controller: controller, spoke: spoke, waited: waited, estimate: estimate)
+        }
+        // 没开控制器：一停下来就是读完了，不等。
+        XCTAssertEqual(verdict(false, 1, 0, nil), .finished)
+        XCTAssertEqual(verdict(false, 1, 0, 10), .finished)
+        // 读够了时间：不等控制器消失，直接接下一句。
+        XCTAssertEqual(verdict(true, 4.2, 0, 5), .finished)
+        // 没读够：先等。控制器一直留着是暂停；消失了，明显没读够才算被停下。
+        XCTAssertEqual(verdict(true, 2, 0.3, 10), .wait)
+        XCTAssertEqual(verdict(true, 2, 1.0, 10), .paused)
+        XCTAssertEqual(verdict(false, 2, 0.3, 10), .stopped)
+        XCTAssertEqual(verdict(false, 6, 0.3, 10), .finished)
+        // 还没学到这种语言读多快：等控制器，消失了当读完（不会误停），留着是暂停。
+        XCTAssertEqual(verdict(true, 2, 0.3, nil), .wait)
+        XCTAssertEqual(verdict(false, 2, 0.4, nil), .finished)
+        XCTAssertEqual(verdict(true, 2, 1.0, nil), .paused)
+        // 很短的句子估不准：不当作被停下。
+        XCTAssertEqual(verdict(false, 0.4, 0.3, 1.5), .finished)
+    }
 }
