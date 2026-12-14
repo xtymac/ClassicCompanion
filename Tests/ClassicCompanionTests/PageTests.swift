@@ -512,6 +512,25 @@ final class PageTests: XCTestCase {
         _ = try await js(web, "window.__ccRemoveEscape(); 0")
     }
 
+    /// 审查 2026-12-14：表单没有 data-chatgpt-composer（备用结构）时会自动变高，点展开 / 收起也要能收回网页的上限。
+    func testTheSizeButtonWorksInAComposerWithoutTheMarker() async throws {
+        let web = try await page("""
+            <html><body style="margin:0"><main><form>
+            <div id="box" role="presentation" style="max-height:100px;overflow-y:auto">
+            <div id="f" contenteditable="true" role="textbox" style="height:900px">x</div></div>
+            <button id="size" type="button" aria-pressed="false">Expand</button></form></main></body></html>
+            """)
+        let height = "document.getElementById('box').clientHeight"
+        _ = try await js(web, AdapterScripts.escapeUserScript + "\n0")
+        _ = try await js(web, "document.getElementById('f').focus(); 0")
+        let grown = try await js(web, height) as? Int
+        XCTAssertGreaterThan(grown ?? 0, 300)
+        _ = try await js(web, "document.getElementById('size').click(); document.getElementById('f').dispatchEvent(new InputEvent('input', { bubbles: true })); 0")
+        let byPage = try await js(web, height) as? Int
+        XCTAssertEqual(byPage, 100)
+        _ = try await js(web, "window.__ccRemoveEscape(); 0")
+    }
+
     /// 审查 2026-12-11：表单没有 data-chatgpt-composer（备用结构）时，在草稿里面滚动也不算去读对话。
     func testWheelInsideAComposerWithoutTheMarkerKeepsItTall() async throws {
         let web = try await page("""
