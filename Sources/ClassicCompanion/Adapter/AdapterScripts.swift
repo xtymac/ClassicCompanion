@@ -1672,9 +1672,16 @@ enum AdapterScripts {
       const SIZE_BUTTON = 'button[aria-pressed]';
       // 按下时就交还（不等 click：网页可能在按下时就重画按钮，click 落不到它上面）；click 再来一次也无妨。
       let sizedByUser = false, sizedPath = '';
+      // 底部输入框所在的那一块：kind 认的那个输入框所在的表单，没有表单就看它那一层。变高、按钮、滚轮都用这一套识别
+      // （审查 2026-12-14：按钮原来只认带 data-chatgpt-composer 的表单，备用结构里变高了却收不回去）。
+      const composerArea = () => {
+        const input = pick(CAND.input);
+        return input && (input.closest('form') || input.closest('[role="presentation"]') || input);
+      };
       const composerSizeButton = e => {
-        const form = e.target instanceof Element && e.target.closest(SIZE_BUTTON)?.closest('form[data-chatgpt-composer]');
-        if (!form) return;
+        const button = e.target instanceof Element && e.target.closest(SIZE_BUTTON);
+        const form = button && composerArea();
+        if (!form || !form.contains(button)) return;
         sizedByUser = true;
         sizedPath = location.pathname;
         grown.forEach(([v, p], box) => {
@@ -1695,10 +1702,9 @@ enum AdapterScripts {
           v ? box.style.setProperty('max-height', v, p) : box.style.removeProperty('max-height');
         });
       };
-      // 输入框里面还是外面，和变高用同一套识别（kind 认的那个输入框所在的表单；没有表单就看它那一层）。
+      // 输入框里面还是外面，和变高用同一套识别。
       const inComposerArea = t => {
-        const input = pick(CAND.input);
-        const area = input && (input.closest('form') || input.closest('[role="presentation"]') || input);
+        const area = composerArea();
         return !!area && t instanceof Node && area.contains(t);
       };
       const composerWheel = e => {
