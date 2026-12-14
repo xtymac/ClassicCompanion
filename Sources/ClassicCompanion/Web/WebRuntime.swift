@@ -159,6 +159,7 @@ final class WebRuntime: NSObject {
         companionWebView.onAccessibilityRequest = { [log] request, allowed in
             log("ax", "首次收到无障碍请求 \(request) 放行=\(allowed)")
         }
+        companionWebView.readFromHereAllowed = { [settings] in settings.webEnhancements }
         log("ax", "允许其他应用读取网页内容=\(settings.allowPageAccessibility) VoiceOver=\(NSWorkspace.shared.isVoiceOverEnabled)")
         webView = companionWebView
         super.init()
@@ -357,9 +358,11 @@ final class WebRuntime: NSObject {
         (rate == rate.rounded() ? String(Int(rate)) : String(readAloudRateRounded(rate))) + "×"
     }
 
-    /// 把现在的朗读速度告诉这一页的脚本（页面每次加载完也告诉一次）。
+    /// 把现在的朗读速度告诉这一页的脚本（页面每次加载完也告诉一次）。只对 https://chatgpt.com 的页面：
+    /// 收这个数字的两个函数是增强脚本装的，别的网站上没有；页面世界里那个名字别的网站自己可以占，不往那里传。
     func applyReadAloudRate() {
         guard settings.webEnhancements else { return }
+        guard let url = webView.url, url.scheme == "https", url.host == "chatgpt.com" else { return }
         webView.evaluateJavaScript("window.__ccReadAloudSpeed?.('\(Self.readAloudRateTitle(Self.readAloudRate))', \(Self.readAloudRate))", in: nil, in: .defaultClient) { _ in }
         webView.evaluateJavaScript("window[Symbol.for('cc.readAloudRate')]?.(\(Self.readAloudRate))", in: nil, in: .page) { _ in }
     }

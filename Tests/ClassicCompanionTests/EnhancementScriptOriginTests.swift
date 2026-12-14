@@ -153,4 +153,44 @@ final class EnhancementScriptOriginTests: XCTestCase {
             XCTAssertEqual(diagnostics.entries.filter { $0.category == "render" }.count, expected, "\(url)")
         }
     }
+
+    /// 朗读速度只告诉 https://chatgpt.com 的页面。两个世界里各放一个记数字的函数（页面世界那个名字网站自己可以占）：
+    /// chatgpt.com 上都收到速度，别的网站上都收不到。
+    func testTheReadAloudSpeedGoesOnlyToChatGPTPages() async throws {
+        let rate = WebRuntime.readAloudRate
+        for (url, expected) in [(chat, [rate, rate]), (google, [-1, -1])] {
+            let (runtime, _, _) = runtime(enhancements: true)
+            let web = runtime.webView
+            try await load(web, at: url)
+            _ = try await web.evaluateJavaScript("window.__ccReadAloudSpeed = (title, r) => { window.__ccGot = r }; 0", contentWorld: .defaultClient)
+            _ = try await web.evaluateJavaScript("window[Symbol.for('cc.readAloudRate')] = r => { window.__ccGot = r }; 0", contentWorld: .page)
+            runtime.applyReadAloudRate()
+            // 排在那两次调用后面：回来时它们已经执行过。
+            let isolated = try await web.evaluateJavaScript("window.__ccGot ?? -1", contentWorld: .defaultClient) as? Double
+            let page = try await web.evaluateJavaScript("window.__ccGot ?? -1", contentWorld: .page) as? Double
+            XCTAssertEqual([isolated ?? -2, page ?? -2], expected, "\(url)")
+        }
+    }
+
+    /// 右键菜单的“从这里朗读”：只在 https://chatgpt.com 的页面上、网页增强开着时加。关掉开关后（不用重新加载）就不再加。
+    func testReadFromHereIsInTheMenuOnlyOnChatGPTWithEnhancementsOn() async throws {
+        let title = L10n.string("menu.readFromHere")
+        func offered(_ web: CompanionWebView) throws -> Bool {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                         windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            let menu = NSMenu()
+            web.willOpenMenu(menu, with: event)
+            let inMenu = menu.items.contains { $0.title == title }
+            XCTAssertEqual(inMenu, web.offersReadFromHere)
+            return inMenu
+        }
+        for (url, enhancements, expected) in [(chat, true, true), (chat, false, false), (google, true, false)] {
+            let (runtime, _, settings) = runtime(enhancements: enhancements)
+            let web = try XCTUnwrap(runtime.webView as? CompanionWebView)
+            try await load(web, at: url)
+            XCTAssertEqual(try offered(web), expected, "\(url) 网页增强=\(enhancements)")
+            settings.webEnhancements = false
+            XCTAssertFalse(try offered(web), "\(url) 关掉以后")
+        }
+    }
 }

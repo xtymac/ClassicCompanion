@@ -55,6 +55,14 @@ final class CompanionWebView: WKWebView {
     /// 最近一次按下鼠标的位置（视图坐标）。willOpenMenu 收到的事件不一定是那次点击（实测位置不对），所以自己记。
     private var lastMouseDown: CGPoint = .zero
 
+    /// 网页增强开着没有（WebRuntime 设）。关着时页面里没有朗读脚本，“从这里朗读”点了也只会响一声，所以不加进菜单。
+    var readFromHereAllowed: @MainActor () -> Bool = { true }
+    /// 右键菜单里加不加“从这里朗读”：网页增强开着，而且这一页是 https://chatgpt.com 的页面（朗读脚本只在那里运行）。
+    var offersReadFromHere: Bool {
+        guard readFromHereAllowed(), let url else { return false }
+        return url.scheme == "https" && url.host == "chatgpt.com"
+    }
+
     override func rightMouseDown(with event: NSEvent) {
         lastMouseDown = convert(event.locationInWindow, from: nil)
         super.rightMouseDown(with: event)
@@ -72,8 +80,8 @@ final class CompanionWebView: WKWebView {
         super.willOpenMenu(menu, with: event)
         menuPagePoint = Self.pagePoint(viewPoint: lastMouseDown, viewHeight: bounds.height,
                                        flipped: isFlipped, pageZoom: pageZoom)
-        // 正文的朗读入口（用户 12-07：每一段旁边都出按钮太碍事）：只在 ChatGPT 页面上加这一项。
-        if url?.host == "chatgpt.com" {
+        // 正文的朗读入口（用户 12-07：每一段旁边都出按钮太碍事）：只在 ChatGPT 页面上、网页增强开着时加这一项。
+        if offersReadFromHere {
             menu.addItem(.separator())
             let read = menu.addItem(withTitle: L10n.string("menu.readFromHere"), action: #selector(readFromMenu(_:)), keyEquivalent: "")
             read.target = self
