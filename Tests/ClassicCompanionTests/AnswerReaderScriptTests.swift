@@ -155,6 +155,27 @@ final class AnswerReaderScriptTests: XCTestCase {
         XCTAssertEqual(after, ["none", "false"])
     }
 
+    /// 审查 2026-12-14：交给系统控制器（mode null、handedOver）后控制器没出现，应用退回自己读：还要能高亮。
+    /// 真的读完或停下（handedOver false）以后才丢掉各段。
+    func testFallingBackFromTheSystemControllerKeepsTheHighlight() async throws {
+        let web = try await page()
+        try await readFrom(web, "intro")
+        let marked = "Array.from(CSS.highlights.get('cc-reading') || []).map(r => r.toString()).join('|')"
+        let back = try await js(web, """
+        window.__ccReaderState({ mode: null, index: 1, count: 9, paused: false, rate: '1×', handedOver: true });
+        const during = String(CSS.highlights.has('cc-reading'));
+        window.__ccReaderState({ mode: 'reader', index: 2, count: 9, paused: false, rate: '1×', handedOver: false });
+        [during, \(marked)]
+        """) as? [String]
+        XCTAssertEqual(back, ["false", "Second bold sentence here."])
+        let ended = try await js(web, """
+        window.__ccReaderState({ mode: null, index: 0, count: 0, paused: false, rate: '1×', handedOver: false });
+        window.__ccReaderState({ mode: 'reader', index: 2, count: 9, paused: false, rate: '1×', handedOver: false });
+        \(marked)
+        """) as? String
+        XCTAssertEqual(ended, "")
+    }
+
     func testWhileReadingTheButtonJumpsToThatPart() async throws {
         let web = try await page()
         try await readFrom(web, "title")
@@ -377,5 +398,17 @@ final class AnswerReaderScriptTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         let holds = try await web.evaluateJavaScript("window.holds", in: nil, contentWorld: .page) as? [String]
         XCTAssertEqual(holds, ["hold", "resume", "hold", "drop"])
+    }
+
+    /// 审查 2026-12-14：停下以后，交给系统朗读服务的那份正文不留在内存里。
+    func testStopDropsTheTextHeldForTheSystemSpeechService() async throws {
+        let web = try await blank()
+        let speaker = BlockSpeaker.shared
+        speaker.volume = 0
+        defer { speaker.stop(); speaker.volume = 1 }
+        speaker.read(["One two three."], from: 0, for: web)
+        speaker.selectionView.string = "One two three."
+        speaker.userStop(for: web)
+        XCTAssertEqual(speaker.selectionView.string, "")
     }
 }

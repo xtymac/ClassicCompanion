@@ -195,7 +195,7 @@ enum AdapterScripts {
     /// 标出这一句并跟着滚动，顶部出一条控制条（上一句、暂停、下一句、语速、停止）。
     /// 官方朗读出声时也用这一条：只有语速和暂停 / 继续（见脚本里控制条那一段的说明）。
     /// 回答的范围：往上找 .markdown，找不到再找一轮对话的容器；用户自己的消息、输入框、侧栏不算。
-    /// 朗读状态由应用用 __ccReaderState({mode,index,count,paused,rate}) 告诉页面。可重复注入；关闭网页增强时用 __ccRemoveSpeakBlock 拿掉。
+    /// 朗读状态由应用用 __ccReaderState({mode,index,count,paused,rate,handedOver}) 告诉页面。可重复注入；关闭网页增强时用 __ccRemoveSpeakBlock 拿掉。
     static let speakBlockUserScript = """
     (() => {
       if (window.__ccRemoveSpeakBlock) return;
@@ -576,7 +576,9 @@ enum AdapterScripts {
         mode = s && (s.mode === 'block' || s.mode === 'reader') ? s.mode : null;
         if (mode === 'reader') highlight(s.index);
         else unmark();
-        if (mode !== 'reader') segments = [];
+        // 交给系统控制器时（handedOver）页面不出控制条、不高亮，但各段留着：系统控制器没出现、应用退回自己读时还要按它们高亮
+        // （审查 2026-12-14：原来这里一并清空，退回以后没有高亮）。读完或停下时应用发来的 handedOver 是 false，那时才清。
+        if (mode !== 'reader' && !(s && s.handedOver)) segments = [];
         if (s && s.rate) { spoken.label = String(s.rate).slice(0, 8); spoken.value = parseFloat(s.rate) || spoken.value; }
         appPaused = !!(s && s.paused);
         where.textContent = mode && s.count > 1 ? (s.index + 1) + '/' + s.count : '';
