@@ -400,6 +400,95 @@ final class AnswerReaderScriptTests: XCTestCase {
         XCTAssertEqual(holds, ["hold", "resume", "hold", "drop"])
     }
 
+    /// 系统朗读服务的替身：测试决定“在不在读、控制器在不在”，不出声、不写系统设置。
+    private final class FakeSystemSpeech {
+        var speaking = false
+        var controller = false
+    }
+
+    /// 走系统控制器那条路读两句，记下 Swift 发给页面的每个状态（mode:handedOver）。
+    private func handOver(_ web: WKWebView, _ fake: FakeSystemSpeech) async throws -> BlockSpeaker {
+        _ = try await js(web, "window.seen = []; window.__ccReaderState = (s) => window.seen.push(s.mode + ':' + s.handedOver); true")
+        let speaker = BlockSpeaker.shared
+        speaker.followSystemSpeech = true
+        speaker.systemSpeechStub = { (fake.speaking, fake.controller) }
+        speaker.read(["One two three.", "Four five six."], from: 0, for: web)
+        return speaker
+    }
+
+    private func states(_ web: WKWebView, until last: String, seconds: Double = 3) async throws -> [String] {
+        var seen: [String] = []
+        for _ in 0..<Int(seconds * 20) {
+            seen = try await js(web, "window.seen") as? [String] ?? []
+            if seen.last == last { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return seen
+    }
+
+    private func reset(_ speaker: BlockSpeaker) {
+        speaker.stop()
+        speaker.systemSpeechStub = nil
+        speaker.followSystemSpeech = nil
+        speaker.volume = 1
+    }
+
+    /// 审查 PR #61：系统控制器那边自然读完后，告诉页面的不再是“交出去了”；下一次用应用自己的语音读照常出控制条。
+    func testSystemControllerFinishingEndsTheHandOver() async throws {
+        let web = try await blank()
+        let fake = FakeSystemSpeech()
+        let speaker = try await handOver(web, fake)
+        defer { reset(speaker) }
+        fake.speaking = true
+        fake.controller = true
+        try await Task.sleep(for: .milliseconds(300))
+        fake.speaking = false
+        fake.controller = false
+        var seen = try await states(web, until: "null:false")
+        XCTAssertEqual(seen, ["null:true", "null:false"])
+        speaker.followSystemSpeech = false
+        speaker.volume = 0
+        speaker.read(["One two three."], from: 0, for: web)
+        seen = try await states(web, until: "reader:false")
+        XCTAssertEqual(Array(seen.prefix(3)), ["null:true", "null:false", "reader:false"])
+    }
+
+    /// 审查 PR #61：在系统控制器上暂停再停止，和点应用的停止一样，最后告诉页面的都是“没在读、没交出去”。
+    func testStoppingAHandOverEndsIt() async throws {
+        let web = try await blank()
+        let fake = FakeSystemSpeech()
+        let speaker = try await handOver(web, fake)
+        defer { reset(speaker) }
+        fake.speaking = true
+        fake.controller = true
+        try await Task.sleep(for: .milliseconds(300))
+        fake.speaking = false
+        try await Task.sleep(for: .milliseconds(400))
+        var seen = try await js(web, "window.seen") as? [String]
+        XCTAssertEqual(seen, ["null:true"], "暂停着：还是交出去的")
+        fake.controller = false
+        seen = try await states(web, until: "null:false")
+        XCTAssertEqual(seen, ["null:true", "null:false"])
+        // 应用自己的停止（控制条或关掉标签页）。
+        _ = try await handOver(web, fake)
+        fake.speaking = true
+        fake.controller = true
+        try await Task.sleep(for: .milliseconds(200))
+        speaker.userStop(for: web)
+        seen = try await states(web, until: "null:false")
+        XCTAssertEqual(seen, ["null:true", "null:false"])
+    }
+
+    /// 审查 PR #61：交给系统以后一直没开始读（1.5 秒），当读完处理，也要告诉页面“没交出去”。
+    func testAHandOverThatNeverStartsEndsIt() async throws {
+        let web = try await blank()
+        let fake = FakeSystemSpeech()
+        let speaker = try await handOver(web, fake)
+        defer { reset(speaker) }
+        let seen = try await states(web, until: "null:false", seconds: 4)
+        XCTAssertEqual(seen, ["null:true", "null:false"])
+    }
+
     /// 审查 2026-12-14：停下以后，交给系统朗读服务的那份正文不留在内存里。
     func testStopDropsTheTextHeldForTheSystemSpeechService() async throws {
         let web = try await blank()
