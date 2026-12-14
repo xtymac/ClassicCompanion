@@ -31,7 +31,7 @@ final class BlockSpeaker: NSObject {
     /// 它只有开始、停止、在不在读：没有暂停（暂停 = 停下，继续时这一句从头读），不报读到哪个词。
     /// 语速它跟系统设置走：控制条的语速写进系统“朗读内容”里各语言语音的语速（用户 12-09：改系统设置没有关系；
     /// 实测写进去以后下一句就按新语速读）。这是系统的设置，别的应用的朗读也跟着变。
-    private let selectionView = NSTextView(frame: .zero)
+    let selectionView = NSTextView(frame: .zero)
     private var selectionSpeaking = false
     /// 每交一句加一：问“还在不在读”是在后台线程问的（它要等系统服务回话，在主线程问会卡住界面，用户 12-09：一开始很卡），
     /// 回话回来时已经换了句子的就不算。
@@ -157,11 +157,8 @@ final class BlockSpeaker: NSObject {
                 offset = 0
                 handedOver = !selectionIgnoresController
                 if handedOver {
-                    // 以前的版本把控制条的语速写进过系统设置：改回正常一次，之后语速只归系统管（控制器上的倍数、系统设置里的滑块）。
-                    if !UserDefaults.standard.bool(forKey: "systemSpeechRateHandedBack") {
-                        Self.writeSystemSpeechRate(1)
-                        UserDefaults.standard.set(true, forKey: "systemSpeechRateHandedBack")
-                    }
+                    // 语速只归系统管（控制器上的倍数、系统设置里的滑块），这里不写（审查 2026-12-14：原来第一次交出去时把各语言的
+                    // 语速改回正常一次，新装的用户自己在系统里调过的语速也被改掉）。
                     selectionView.string = segments[index...].map(Self.speakable).joined(separator: "\n")
                     selectionView.startSpeaking(nil)
                     selectionSpeaking = true
@@ -374,6 +371,8 @@ final class BlockSpeaker: NSObject {
     private func clear() {
         webView = nil
         segments = []
+        // 交给系统朗读服务的那份正文也丢掉（审查 2026-12-14：原来留在这里，直到下一次朗读或退出应用）。
+        selectionView.string = ""
         index = 0
         offset = 0
         lastLocation = 0
@@ -485,7 +484,7 @@ final class BlockSpeaker: NSObject {
     private func notify(_ target: WKWebView? = nil) {
         guard let target = target ?? webView else { return }
         let mode = webView == nil || handedOver ? "null" : (reader ? "'reader'" : "'block'")
-        let state = "{mode:\(mode),index:\(index),count:\(segments.count),paused:\(paused),rate:'\(Self.rateLabel(rate))'}"
+        let state = "{mode:\(mode),index:\(index),count:\(segments.count),paused:\(paused),rate:'\(Self.rateLabel(rate))',handedOver:\(handedOver)}"
         target.evaluateJavaScript("window.__ccReaderState?.(\(state))", in: nil, in: .defaultClient) { _ in }
     }
 
