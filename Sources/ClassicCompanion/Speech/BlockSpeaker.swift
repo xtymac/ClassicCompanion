@@ -65,6 +65,9 @@ final class BlockSpeaker: NSObject {
     private var handedOver = false
     /// 测试用：定死走不走系统的朗读服务，不看这台机器的设置。
     var followSystemSpeech: Bool?
+    /// 测试用：代替系统的朗读服务（它真的出声）。设了它就不交文字给系统、不让系统停、不写系统语速，
+    /// “在不在读、控制器在不在”由它回答（在主线程问）。
+    var systemSpeechStub: (() -> (speaking: Bool, controller: Bool))?
     /// 正在读的内容来自哪个网页视图：读到哪一段、读完或停下都告诉它。
     private weak var webView: WKWebView?
     /// 要读的各段，一次只交一段给语音：这样才知道读到哪一段，也才能随时跳到别的段。
@@ -129,8 +132,13 @@ final class BlockSpeaker: NSObject {
         paused = false
         stalled = false
         overall = Self.language(of: segments.prefix(60).joined(separator: "\n"))
-        if followSystemSpeech ?? Self.followsSystemSpeech(), !selectionSpeaking, !Self.systemServiceIsSpeaking() {
-            selectionIgnoresController = Self.speechControllerIsShown()
+        if followSystemSpeech ?? Self.followsSystemSpeech(), !selectionSpeaking {
+            if let stub = systemSpeechStub {
+                let now = stub()
+                if !now.speaking { selectionIgnoresController = now.controller }
+            } else if !Self.systemServiceIsSpeaking() {
+                selectionIgnoresController = Self.speechControllerIsShown()
+            }
         }
         readAloud(webView, "hold")
         return startSegment()
@@ -160,7 +168,7 @@ final class BlockSpeaker: NSObject {
                     // 语速只归系统管（控制器上的倍数、系统设置里的滑块），这里不写（审查 2026-12-14：原来第一次交出去时把各语言的
                     // 语速改回正常一次，新装的用户自己在系统里调过的语速也被改掉）。
                     selectionView.string = segments[index...].map(Self.speakable).joined(separator: "\n")
-                    selectionView.startSpeaking(nil)
+                    startSelection()
                     selectionSpeaking = true
                     selectionStarted = Date()
                     selectionHeard = false
@@ -169,9 +177,9 @@ final class BlockSpeaker: NSObject {
                     notify()
                     return "系统朗读服务（交给系统控制器）"
                 }
-                Self.writeSystemSpeechRate(rate)
+                writeSystemRate(rate)
                 selectionView.string = whole
-                selectionView.startSpeaking(nil)
+                startSelection()
                 selectionSpeaking = true
                 selectionStarted = Date()
                 selectionHeard = false
@@ -229,12 +237,27 @@ final class BlockSpeaker: NSObject {
             controllerPaused = false
             handedOver = false
             selectionRound += 1
-            selectionView.stopSpeaking(nil)
+            if systemSpeechStub == nil { selectionView.stopSpeaking(nil) }
         }
+    }
+
+    private func startSelection() {
+        if systemSpeechStub == nil { selectionView.startSpeaking(nil) }
+    }
+
+    private func writeSystemRate(_ rate: Double) {
+        if systemSpeechStub == nil { Self.writeSystemSpeechRate(rate) }
     }
 
     /// 系统的朗读服务不回话，隔一会儿问一次还在不在读（不在读时顺便看控制器还在不在）。
     private func selectionAsk(_ round: Int) {
+        if systemSpeechStub != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in MainActor.assumeIsolated {
+                guard let self, let now = self.systemSpeechStub?() else { return }
+                self.selectionPoll(round, speaking: now.speaking, controller: now.controller && !self.selectionIgnoresController)
+            } }
+            return
+        }
         Self.selectionQueue.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             let speaking = Self.systemServiceIsSpeaking()
             let controller = Self.speechControllerIsShown()
@@ -373,6 +396,9 @@ final class BlockSpeaker: NSObject {
         segments = []
         // 交给系统朗读服务的那份正文也丢掉（审查 2026-12-14：原来留在这里，直到下一次朗读或退出应用）。
         selectionView.string = ""
+        // 系统控制器那边读完、被停下或一直没开始时，halt() 之前 selectionSpeaking 已经是 false，那里不会清它
+        // （审查 PR #61：留着 true 的话，告诉页面的还是“交出去了”，下一次用应用自己的语音读也不出控制条）。
+        handedOver = false
         index = 0
         offset = 0
         lastLocation = 0
@@ -451,7 +477,7 @@ final class BlockSpeaker: NSObject {
         guard webView === from else { notify(from); return }
         // 系统的朗读服务不报读到哪里，没法从读到的地方接着读：不打断这一句（用户 12-09：调速度时不要重读这一句），
         // 新语速先写进系统设置，从下一句起生效。
-        if selectionSpeaking { if !handedOver { Self.writeSystemSpeechRate(rate) }; notify(); return }
+        if selectionSpeaking { if !handedOver { writeSystemRate(rate) }; notify(); return }
         // 正在读的这一段：从刚读到的词起用新语速接着读。
         let at = lastLocation
         halt()

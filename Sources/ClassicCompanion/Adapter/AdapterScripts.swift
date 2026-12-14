@@ -1659,7 +1659,8 @@ enum AdapterScripts {
         // 记在页面上而不是这一层上：网页展开、收起或重新聚焦时可能换掉这一层，换了也不能再放大。
         // 只管当时那个对话的草稿：在页面里换到别的对话后，那边的草稿用户没调过，照常自动变高。
         if (sizedByUser) {
-          if (sizedPath === location.pathname && f.closest('form')?.querySelector(SIZE_BUTTON)) return;
+          // 按钮在不在，和按钮那边用同一套识别（审查 PR #61：原来只看 form，没有 form 的备用结构里总当作按钮没了，又放大）。
+          if (sizedPath === location.pathname && composerArea()?.querySelector(SIZE_BUTTON)) return;
           sizedByUser = false;
         }
         grown.set(box, [box.style.getPropertyValue('max-height'), box.style.getPropertyPriority('max-height')]);

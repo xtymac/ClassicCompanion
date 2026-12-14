@@ -531,6 +531,27 @@ final class PageTests: XCTestCase {
         _ = try await js(web, "window.__ccRemoveEscape(); 0")
     }
 
+    /// 审查 PR #61：没有 form、只有 role=presentation 那一层时，点了展开 / 收起，接着打字也不能又放大。
+    func testTheSizeButtonWorksInAComposerWithoutAForm() async throws {
+        let web = try await page("""
+            <html><body style="margin:0"><main>
+            <div id="box" role="presentation" style="max-height:100px;overflow-y:auto">
+            <div id="prompt-textarea" contenteditable="true" role="textbox" style="height:900px">x</div>
+            <button id="size" type="button" aria-pressed="false">Expand</button></div></main></body></html>
+            """)
+        let height = "document.getElementById('box').clientHeight"
+        let input = "document.getElementById('prompt-textarea').dispatchEvent(new InputEvent('input', { bubbles: true })); 0"
+        _ = try await js(web, AdapterScripts.escapeUserScript + "\n0")
+        _ = try await js(web, "document.getElementById('prompt-textarea').focus(); 0")
+        let grown = try await js(web, height) as? Int
+        XCTAssertGreaterThan(grown ?? 0, 300)
+        _ = try await js(web, "document.getElementById('size').click(); 0")
+        _ = try await js(web, input)
+        let byPage = try await js(web, height) as? Int
+        XCTAssertEqual(byPage, 100)
+        _ = try await js(web, "window.__ccRemoveEscape(); 0")
+    }
+
     /// 审查 2026-12-11：表单没有 data-chatgpt-composer（备用结构）时，在草稿里面滚动也不算去读对话。
     func testWheelInsideAComposerWithoutTheMarkerKeepsItTall() async throws {
         let web = try await page("""
