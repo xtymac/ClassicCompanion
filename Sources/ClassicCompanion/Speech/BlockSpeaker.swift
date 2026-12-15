@@ -58,11 +58,19 @@ final class BlockSpeaker: NSObject {
     private var selectionPace: [String: Double] = [:]
     /// 开始读之前那一层就已经有系统辅助功能的窗口（不是朗读带出来的）：控制器在不在就看不准了，这一轮不看它，照老办法读。
     private var selectionIgnoresController = false
-    /// 整段交给系统、由系统的控制器来管（用户 12-13：应用的控制条和系统的控制器同时出现会打架——应用这边调语速没反应，
-    /// 系统那边再调又叠加得过快；系统语音直接交给系统控制）。这时剩下的文字一次交出去，暂停、停止、语速、前后跳都是
-    /// 系统控制器的事：应用不出控制条、不改系统语速、不标读到哪一句，只等它读完或被停下。
+    /// 由系统的控制器来管（用户 12-13：应用的控制条和系统的控制器同时出现会打架——应用这边调语速没反应，
+    /// 系统那边再调又叠加得过快；系统语音直接交给系统控制）。暂停、停止、语速都是系统控制器的事：应用不出控制条、不改系统语速。
+    /// 文字一句一句交出去（用户 12-15：原来剩下的一次全交，系统不报读到哪里，就没有高亮了）：交哪一句就标哪一句。
     /// 用户在系统设置里关掉了控制器（开始读半秒还没出现）：退回一句一句读，用应用自己的控制条。
     private var handedOver = false
+    /// 这一轮朗读里见过系统控制器：句子之间它可能消失一下，不当成用户关掉了控制器。
+    private var controllerSeen = false
+    /// 上一句交出去以后一直没开始读，或者这一轮还没有读出过声：再有一句这样就当作系统不读了。
+    private var selectionMissed = true
+    /// 用户最近一次点系统控制器的时间。系统不告诉应用“没在读”是读完了还是被暂停、停下，但控制器在别的进程里，
+    /// 点它的鼠标事件看得到（只看鼠标按下落在哪个窗口上，不需要权限）：刚点过才变成“没在读”的就是用户停的。
+    private var controllerClicked = Date.distantPast
+    private var clickMonitor: Any?
     /// 测试用：定死走不走系统的朗读服务，不看这台机器的设置。
     var followSystemSpeech: Bool?
     /// 测试用：代替系统的朗读服务（它真的出声）。设了它就不交文字给系统、不让系统停、不写系统语速，
@@ -132,6 +140,9 @@ final class BlockSpeaker: NSObject {
         paused = false
         stalled = false
         overall = Self.language(of: segments.prefix(60).joined(separator: "\n"))
+        controllerSeen = false
+        selectionMissed = true
+        controllerClicked = .distantPast
         if followSystemSpeech ?? Self.followsSystemSpeech(), !selectionSpeaking {
             if let stub = systemSpeechStub {
                 let now = stub()
@@ -167,14 +178,20 @@ final class BlockSpeaker: NSObject {
                 if handedOver {
                     // 语速只归系统管（控制器上的倍数、系统设置里的滑块），这里不写（审查 2026-12-14：原来第一次交出去时把各语言的
                     // 语速改回正常一次，新装的用户自己在系统里调过的语速也被改掉）。
-                    selectionView.string = segments[index...].map(Self.speakable).joined(separator: "\n")
+                    watchControllerClicks()
+                    selectionView.string = whole
                     startSelection()
                     selectionSpeaking = true
                     selectionStarted = Date()
                     selectionHeard = false
+                    selectionQuietSince = nil
+                    selectionInterrupted = false
+                    selectionCount = whole.utf16.count
+                    selectionKey = "\(language?.rawValue ?? "?")@handed"
                     selectionRound += 1
                     selectionAsk(selectionRound)
                     notify()
+                    markWhole(whole)
                     return "系统朗读服务（交给系统控制器）"
                 }
                 writeSystemRate(rate)
@@ -192,9 +209,7 @@ final class BlockSpeaker: NSObject {
                 selectionAsk(selectionRound)
                 notify()
                 // 这条路不报读到哪个词：把整句当成“读到的词”标出来，不然只剩很淡的整句底色（用户 12-09：没有高亮了）。
-                if reader, let webView {
-                    webView.evaluateJavaScript("window.__ccReaderWord?.(\(index),0,\(whole.utf16.count))", in: nil, in: .defaultClient) { _ in }
-                }
+                markWhole(whole)
                 return "系统朗读服务"
             }
             let chosen = language.flatMap(Self.systemVoiceID(for:))
@@ -241,6 +256,42 @@ final class BlockSpeaker: NSObject {
         }
     }
 
+    /// 把当前这一句整句标成“读到的词”。
+    private func markWhole(_ text: String) {
+        guard reader, let webView else { return }
+        webView.evaluateJavaScript("window.__ccReaderWord?.(\(index),0,\(text.utf16.count))", in: nil, in: .defaultClient) { _ in }
+    }
+
+    /// 交给系统控制器期间看着鼠标点没点它；读完或停下就不看了（clear）。
+    private func watchControllerClicks() {
+        guard clickMonitor == nil, systemSpeechStub == nil else { return }
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
+            MainActor.assumeIsolated {
+                let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+                if Self.isSpeechController(window: number) { self?.noteControllerClick() }
+            }
+        }
+    }
+
+    /// 用户点了系统控制器。点的可能是语速：学来的“每个字读多久”不能再用，这一句也不拿来学。
+    func noteControllerClick() {
+        controllerClicked = Date()
+        selectionPace = selectionPace.filter { !$0.key.hasSuffix("@handed") }
+        selectionInterrupted = true
+    }
+
+    nonisolated private static func isSpeechController(window number: Int) -> Bool {
+        guard number > 0, let id = CGWindowID(exactly: number),
+              let found = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] else { return false }
+        return found.contains(where: isSpeechController)
+    }
+
+    nonisolated private static func isSpeechController(_ window: [String: Any]) -> Bool {
+        guard (window[kCGWindowLayer as String] as? Int) == 3000,
+              let pid = window[kCGWindowOwnerPID as String] as? Int32 else { return false }
+        return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.accessibility.AXVisualSupportAgent"
+    }
+
     private func startSelection() {
         if systemSpeechStub == nil { selectionView.startSpeaking(nil) }
     }
@@ -279,11 +330,7 @@ final class BlockSpeaker: NSObject {
     /// 不读窗口内容，不需要屏幕录制权限）。用户在系统设置里关掉了控制器的话一直是不在。可以在后台线程问。
     nonisolated static func speechControllerIsShown() -> Bool {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        return windows.contains { window in
-            guard (window[kCGWindowLayer as String] as? Int) == 3000,
-                  let pid = window[kCGWindowOwnerPID as String] as? Int32 else { return false }
-            return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.accessibility.AXVisualSupportAgent"
-        }
+        return windows.contains(where: isSpeechController)
     }
 
     /// 一句停下来以后怎么办（纯判断，测试用得到）。spoke：这一句读了多久；waited：停下来以后等了多久；
@@ -302,32 +349,71 @@ final class BlockSpeaker: NSObject {
         return .finished
     }
 
-    private func selectionPoll(_ round: Int, speaking: Bool, controller: Bool) {
-        guard selectionSpeaking, round == selectionRound else { return }
+    /// 交给系统控制器时，一句停下来以后怎么办（纯判断，测试用得到）。clicked：停下来之前不久用户点过控制器。
+    /// - 没点过：读完了，马上接下一句，控制器才不会在每句之间消失一下。只有明显没读够（读了不到估计的一半）才先等等看：
+    ///   可能是用键盘（⌥Esc、媒体键）停的。
+    /// - 点过：控制器还在就是暂停（或者正要消失），等；消失了就是停止。
+    nonisolated static func handedOverVerdict(controller: Bool, clicked: Bool, spoke: Double, estimate: Double?) -> SelectionVerdict {
+        if !clicked {
+            guard let estimate, spoke < estimate * 0.5 else { return .finished }
+            if controller { return .wait }
+            return estimate >= 2 && spoke < estimate * 0.35 ? .stopped : .finished
+        }
+        return controller ? .wait : .stopped
+    }
+
+    private func handedOverPoll(_ round: Int, speaking: Bool, controller: Bool) {
         let now = Date()
-        if handedOver {
-            if speaking {
-                if !selectionHeard { selectionHeard = true; selectionHeardAt = now }
-                if !controller, now.timeIntervalSince(selectionHeardAt) > 0.5 {
-                    // 没有系统控制器可用：退回应用自己管。
-                    selectionIgnoresController = true
-                    halt()
-                    _ = startSegment()
-                    return
-                }
-                selectionAsk(round)
-            } else if !selectionHeard {
-                if now.timeIntervalSince(selectionStarted) > 1.5 { selectionSpeaking = false; finishAll() } else { selectionAsk(round) }
-            } else if controller {
-                // 没在读、控制器还在：用户在控制器上暂停着，等。
-                selectionAsk(round)
-            } else {
-                // 控制器消失：读完了，或者用户点了停止。
-                selectionSpeaking = false
-                finishAll()
+        if controller { controllerSeen = true }
+        if speaking {
+            if !selectionHeard { selectionHeard = true; selectionHeardAt = now; selectionMissed = false }
+            if selectionQuietSince != nil { selectionQuietSince = nil; selectionInterrupted = true }
+            if !controllerSeen, now.timeIntervalSince(selectionHeardAt) > 0.5 {
+                // 没有系统控制器可用：退回应用自己管。
+                selectionIgnoresController = true
+                halt()
+                _ = startSegment()
+                return
+            }
+            selectionAsk(round)
+            return
+        }
+        guard selectionHeard else {
+            guard now.timeIntervalSince(selectionStarted) > 1.5 else { selectionAsk(round); return }
+            // 一直没开始：刚点过控制器（停止正好落在两句之间），或者接连两句都这样，就结束；不然跳过这一句。
+            selectionSpeaking = false
+            if selectionMissed || controllerClicked > selectionStarted.addingTimeInterval(-0.6) { finishAll() } else {
+                selectionMissed = true
+                advance()
             }
             return
         }
+        let quiet = selectionQuietSince ?? now
+        selectionQuietSince = quiet
+        let spoke = quiet.timeIntervalSince(selectionHeardAt)
+        let estimate = selectionInterrupted ? nil : selectionPace[selectionKey].map { $0 * Double(selectionCount) }
+        let clicked = controllerClicked > quiet.addingTimeInterval(-0.6)
+        switch Self.handedOverVerdict(controller: controller, clicked: clicked, spoke: spoke, estimate: estimate) {
+        case .wait, .paused:
+            selectionAsk(round)
+        case .finished:
+            // 太短的句子不拿来学：开头结尾的停顿占的比例大，估出来偏长。
+            if !selectionInterrupted, selectionCount >= 20 {
+                let pace = spoke / Double(selectionCount)
+                selectionPace[selectionKey] = selectionPace[selectionKey].map { $0 * 0.6 + pace * 0.4 } ?? pace
+            }
+            selectionSpeaking = false
+            advance()
+        case .stopped:
+            selectionSpeaking = false
+            finishAll()
+        }
+    }
+
+    private func selectionPoll(_ round: Int, speaking: Bool, controller: Bool) {
+        guard selectionSpeaking, round == selectionRound else { return }
+        if handedOver { handedOverPoll(round, speaking: speaking, controller: controller); return }
+        let now = Date()
         if speaking {
             if !selectionHeard { selectionHeard = true; selectionHeardAt = now }
             if selectionQuietSince != nil { selectionQuietSince = nil; selectionInterrupted = true }
@@ -399,6 +485,8 @@ final class BlockSpeaker: NSObject {
         // 系统控制器那边读完、被停下或一直没开始时，halt() 之前 selectionSpeaking 已经是 false，那里不会清它
         // （审查 PR #61：留着 true 的话，告诉页面的还是“交出去了”，下一次用应用自己的语音读也不出控制条）。
         handedOver = false
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
         index = 0
         offset = 0
         lastLocation = 0
