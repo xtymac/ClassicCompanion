@@ -226,6 +226,48 @@ final class AnswerReaderScriptTests: XCTestCase {
         XCTAssertEqual(marked, ["bold", "sentence", "sentence", ""])
     }
 
+    /// 用户 12-14：朗读会跟着滚到正在读的句子，但第一句不会。原因：刚滚过 4 秒内不跟着滚，而点开始之前多半刚滚过。
+    /// 用户自己点了开始后的第一句不受这个限制；之后的句子照旧。
+    func testFirstSentenceIsScrolledToEvenRightAfterAWheel() async throws {
+        let web = try await page()
+        let started = try await readFrom(web, "title")
+        XCTAssertTrue(started)
+        let calls = try await js(web, """
+        (() => {
+          let n = 0;
+          Element.prototype.scrollIntoView = function () { n++; };
+          document.querySelector('main').style.marginTop = '3000px';
+          const wheel = () => document.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 40 }));
+          wheel();
+          window.__ccReaderState({ mode: 'reader', index: 0, count: 9, paused: false, rate: '1×' });
+          const first = n;
+          wheel();
+          window.__ccReaderState({ mode: 'reader', index: 1, count: 9, paused: false, rate: '1×' });
+          return [first, n];
+        })()
+        """) as? [Int]
+        XCTAssertEqual(calls, [1, 1])
+        // 交给系统控制器读（mode 是 null、handedOver）时也一样。
+        _ = try await js(web, "document.querySelector('main').style.marginTop = ''; true")
+        let again = try await readFrom(web, "title")
+        XCTAssertTrue(again)
+        let handed = try await js(web, """
+        (() => {
+          let n = 0;
+          Element.prototype.scrollIntoView = function () { n++; };
+          document.querySelector('main').style.marginTop = '3000px';
+          const wheel = () => document.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 40 }));
+          wheel();
+          window.__ccReaderState({ mode: null, index: 0, count: 9, paused: false, rate: '1×', handedOver: true });
+          const first = n;
+          wheel();
+          window.__ccReaderState({ mode: null, index: 1, count: 9, paused: false, rate: '1×', handedOver: true });
+          return [first, n];
+        })()
+        """) as? [Int]
+        XCTAssertEqual(handed, [1, 1])
+    }
+
     func testButtonFollowsThePointerWhenThePageScrolls() async throws {
         let web = try await page()
         // 鼠标停在代码块上；页面滚动（这里用把代码块拿掉来代替）后鼠标底下是表格：按钮换到表格旁边。
