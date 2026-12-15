@@ -510,7 +510,7 @@ final class AnswerReaderScriptTests: XCTestCase {
         fake.speaking = true
         fake.controller = true
         try await Task.sleep(for: .milliseconds(300))
-        speaker.noteControllerClick()
+        speaker.noteControllerClick(.unknown)
         fake.speaking = false
         try await Task.sleep(for: .milliseconds(400))
         var seen = try await js(web, "window.seen") as? [String]
@@ -537,10 +537,10 @@ final class AnswerReaderScriptTests: XCTestCase {
         fake.speaking = true
         fake.controller = true
         try await Task.sleep(for: .milliseconds(300))
-        speaker.noteControllerClick()
+        speaker.noteControllerClick(.unknown)
         fake.speaking = false
         try await Task.sleep(for: .milliseconds(1200))
-        speaker.noteControllerClick()
+        speaker.noteControllerClick(.unknown)
         fake.speaking = true
         try await Task.sleep(for: .milliseconds(900))
         var seen = try await js(web, "window.seen") as? [String]
@@ -550,6 +550,116 @@ final class AnswerReaderScriptTests: XCTestCase {
         seen = try await states(web, until: "null:false", seconds: 0.4)
         XCTAssertEqual(seen, ["null:true", "null:true"])
         XCTAssertEqual(speaker.selectionView.string, "Four five six.")
+    }
+
+    /// 审查 PR #62：第一句还没有语速估计时按系统的朗读快捷键（⌥Esc）停止，不能接着读下一句。点控制器的停止也一样。
+    func testStoppingInTheFirstSentenceDoesNotGoOn() async throws {
+        for click in [false, true] {
+            let web = try await blank()
+            let fake = FakeSystemSpeech()
+            let speaker = try await handOver(web, fake)
+            defer { reset(speaker) }
+            fake.speaking = true
+            fake.controller = true
+            try await Task.sleep(for: .milliseconds(300))
+            if click { speaker.noteControllerClick(.stop) } else { speaker.noteStopRequest() }
+            fake.speaking = false
+            let seen = try await states(web, until: "null:false")
+            XCTAssertEqual(seen, ["null:true", "null:false"], click ? "点停止" : "快捷键")
+            XCTAssertFalse(speaker.watchingController)
+        }
+    }
+
+    /// 停止正好落在两句之间：系统那边没有可停的，下一句已经交出去、读起来了，由应用来停。
+    func testStoppingBetweenSentencesStopsTheNextOne() async throws {
+        let web = try await blank()
+        let fake = FakeSystemSpeech()
+        let speaker = try await handOver(web, fake)
+        defer { reset(speaker) }
+        fake.speaking = true
+        fake.controller = true
+        try await Task.sleep(for: .milliseconds(300))
+        fake.speaking = false
+        _ = try await states(web, until: "never", seconds: 0.2)
+        XCTAssertEqual(speaker.selectionView.string, "Four five six.")
+        speaker.noteStopRequest()
+        fake.speaking = true
+        let seen = try await states(web, until: "null:false")
+        XCTAssertEqual(seen, ["null:true", "null:true", "null:false"])
+    }
+
+    /// 审查 PR #62：快读完时调语速（语速按钮，再选菜单里的一项）或点继续，这一句读完以后照样接下一句。
+    func testChangingTheRateOrContinuingNearTheEndGoesOn() async throws {
+        for resume in [false, true] {
+            let web = try await blank()
+            let fake = FakeSystemSpeech()
+            let speaker = try await handOver(web, fake)
+            defer { reset(speaker) }
+            fake.speaking = true
+            fake.controller = true
+            try await Task.sleep(for: .milliseconds(300))
+            if resume {
+                speaker.noteControllerClick(.pause)
+                fake.speaking = false
+                try await Task.sleep(for: .milliseconds(800))
+                speaker.noteControllerClick(.pause)
+                fake.speaking = true
+            } else {
+                speaker.noteControllerClick(.rate)
+                speaker.noteControllerClick(.outside)
+            }
+            try await Task.sleep(for: .milliseconds(200))
+            fake.speaking = false
+            _ = try await states(web, until: "never", seconds: 0.3)
+            let seen = try await js(web, "window.seen") as? [String]
+            XCTAssertEqual(seen, ["null:true", "null:true"], resume ? "继续" : "语速")
+            XCTAssertEqual(speaker.selectionView.string, "Four five six.")
+        }
+    }
+
+    /// 审查 PR #62：系统控制器没出现、退回应用自己读以后，不再看鼠标和快捷键。
+    func testFallingBackStopsWatchingTheController() async throws {
+        let web = try await blank()
+        let fake = FakeSystemSpeech()
+        let speaker = try await handOver(web, fake)
+        defer { reset(speaker) }
+        XCTAssertTrue(speaker.watchingController)
+        fake.speaking = true
+        let seen = try await states(web, until: "reader:false")
+        XCTAssertEqual(seen, ["null:true", "reader:false"])
+        XCTAssertFalse(speaker.watchingController)
+    }
+
+    func testControllerPartsAreRecognisedOnlyInTheMeasuredLayout() {
+        let size = CGSize(width: 864, height: 1027)
+        func part(_ x: Double, _ y: Double, _ size: CGSize = size, rightToLeft: Bool = false) -> BlockSpeaker.ControllerPart {
+            BlockSpeaker.controllerPart(at: CGPoint(x: x, y: y), in: size, rightToLeft: rightToLeft)
+        }
+        XCTAssertEqual([part(559, 792), part(604, 792), part(657, 792), part(711, 792), part(763, 792), part(813, 792)],
+                       [.rate, .other, .pause, .stop, .other, .other])
+        XCTAssertEqual(part(690, 750), .other, "面板上面的应用名")
+        XCTAssertEqual(part(560, 600), .outside)
+        XCTAssertEqual(part(711, 792, CGSize(width: 900, height: 1027)), .unknown)
+        XCTAssertEqual(part(711, 792, rightToLeft: true), .unknown)
+    }
+
+    func testSpeechHotKeyFollowsTheSystemSetting() {
+        let standard = BlockSpeaker.speechHotKey([:])
+        XCTAssertEqual(standard?.key, 53)
+        XCTAssertEqual(standard?.flags, .maskAlternate)
+        let custom = BlockSpeaker.speechHotKey(["SpokenUIUseSpeakingHotKeyFlag": 1, "SpokenUIUseSpeakingHotKeyCombo": 0x1100 + 1])
+        XCTAssertEqual(custom?.key, 1)
+        XCTAssertEqual(custom?.flags, [.maskCommand, .maskControl])
+        XCTAssertNil(BlockSpeaker.speechHotKey(["SpokenUIUseSpeakingHotKeyFlag": 0]))
+    }
+
+    /// 真的在后台线程问一会儿（不按任何键，问的是键盘上没有的键）：不崩，也不误报。
+    func testWatchingAKeyRunsInTheBackground() async throws {
+        var presses = 0
+        let timer = BlockSpeaker.watch(key: 127, flags: []) { presses += 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        timer.cancel()
+        XCTAssertEqual(presses, 0)
     }
 
     func testHandedOverVerdict() {

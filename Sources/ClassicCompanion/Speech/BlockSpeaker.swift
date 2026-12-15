@@ -67,10 +67,18 @@ final class BlockSpeaker: NSObject {
     private var controllerSeen = false
     /// 上一句交出去以后一直没开始读，或者这一轮还没有读出过声：再有一句这样就当作系统不读了。
     private var selectionMissed = true
-    /// 用户最近一次点系统控制器的时间。系统不告诉应用“没在读”是读完了还是被暂停、停下，但控制器在别的进程里，
-    /// 点它的鼠标事件看得到（只看鼠标按下落在哪个窗口上，不需要权限）：刚点过才变成“没在读”的就是用户停的。
+    /// 用户最近一次点系统控制器上的暂停（或者认不出是哪个按钮）的时间。系统不告诉应用“没在读”是读完了还是被暂停、停下，
+    /// 但控制器在别的进程里，点它的鼠标事件看得到（只看鼠标按下落在哪个窗口的哪个位置，不需要权限）。
     private var controllerClicked = Date.distantPast
+    /// 用户点了控制器的停止，或者按了系统的朗读快捷键（⌥Esc）：这一轮不再接下一句，不管这一句读到哪里
+    /// （审查 PR #62：原来只按读了多久猜，第一句还没有估计，键盘停了以后照样接着读）。
+    private var stopRequested: Date?
+    /// 上一下点的是控制器的语速按钮：接着在面板外面点的是语速菜单里的一项。
+    private var rateMenuOpen = false
     private var clickMonitor: Any?
+    private var keyTimer: DispatchSourceTimer?
+    /// 正在看鼠标和快捷键（测试用得到）。
+    private(set) var watchingController = false
     /// 测试用：定死走不走系统的朗读服务，不看这台机器的设置。
     var followSystemSpeech: Bool?
     /// 测试用：代替系统的朗读服务（它真的出声）。设了它就不交文字给系统、不让系统停、不写系统语速，
@@ -143,6 +151,8 @@ final class BlockSpeaker: NSObject {
         controllerSeen = false
         selectionMissed = true
         controllerClicked = .distantPast
+        stopRequested = nil
+        rateMenuOpen = false
         if followSystemSpeech ?? Self.followsSystemSpeech(), !selectionSpeaking {
             if let stub = systemSpeechStub {
                 let now = stub()
@@ -178,7 +188,7 @@ final class BlockSpeaker: NSObject {
                 if handedOver {
                     // 语速只归系统管（控制器上的倍数、系统设置里的滑块），这里不写（审查 2026-12-14：原来第一次交出去时把各语言的
                     // 语速改回正常一次，新装的用户自己在系统里调过的语速也被改掉）。
-                    watchControllerClicks()
+                    watchController()
                     selectionView.string = whole
                     startSelection()
                     selectionSpeaking = true
@@ -242,6 +252,7 @@ final class BlockSpeaker: NSObject {
     /// 让两个语音都停下，别的状态不动。
     private func halt() {
         active = nil
+        stopWatchingController()
         if synthesizer.isSpeaking || synthesizer.isPaused { synthesizer.stopSpeaking(at: .immediate) }
         if systemSpeaking {
             systemSpeaking = false
@@ -262,28 +273,104 @@ final class BlockSpeaker: NSObject {
         webView.evaluateJavaScript("window.__ccReaderWord?.(\(index),0,\(text.utf16.count))", in: nil, in: .defaultClient) { _ in }
     }
 
-    /// 交给系统控制器期间看着鼠标点没点它；读完或停下就不看了（clear）。
-    private func watchControllerClicks() {
-        guard clickMonitor == nil, systemSpeechStub == nil else { return }
+    /// 交给系统控制器期间看着鼠标点没点它、系统的朗读快捷键按没按；退回应用自己读、读完或停下就不看了。
+    private func watchController() {
+        guard !watchingController else { return }
+        watchingController = true
+        guard systemSpeechStub == nil else { return }
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
             MainActor.assumeIsolated {
                 let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
-                if Self.isSpeechController(window: number) { self?.noteControllerClick() }
+                guard let self, let window = Self.speechController(window: number), let at = CGEvent(source: nil)?.location else { return }
+                self.noteControllerClick(Self.controllerPart(at: CGPoint(x: at.x - window.minX, y: at.y - window.minY), in: window.size))
             }
+        }
+        guard let hotKey = Self.speechHotKey() else { return }
+        keyTimer = Self.watch(key: hotKey.key, flags: hotKey.flags) { [weak self] in self?.noteStopRequest() }
+    }
+
+    /// 只问这一个键（连同修饰键）现在按着没有，不看别的键。按一下大约 0.1 秒，20 毫秒问一次。在后台线程问，按着时在主线程回话。
+    nonisolated static func watch(key: CGKeyCode, flags: CGEventFlags, pressed: @escaping @MainActor @Sendable () -> Void) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+        timer.schedule(deadline: .now(), repeating: .milliseconds(20), leeway: .milliseconds(5))
+        timer.setEventHandler { @Sendable in
+            guard CGEventSource.keyState(.combinedSessionState, key: key),
+                  CGEventSource.flagsState(.combinedSessionState).isSuperset(of: flags) else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { pressed() } }
+        }
+        timer.resume()
+        return timer
+    }
+
+    private func stopWatchingController() {
+        watchingController = false
+        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+        clickMonitor = nil
+        keyTimer?.cancel()
+        keyTimer = nil
+    }
+
+    /// 系统“朗读所选内容”的快捷键（系统设置 → 辅助功能 → 朗读内容）：低 8 位是键，上面是修饰键（Carbon 的写法）。默认 ⌥Esc。
+    /// 关掉了是 nil。
+    nonisolated static func speechHotKey(_ settings: [String: Any]? = UserDefaults(suiteName: "com.apple.speech.synthesis.general.prefs")?
+        .dictionaryRepresentation()) -> (key: CGKeyCode, flags: CGEventFlags)? {
+        if let on = settings?["SpokenUIUseSpeakingHotKeyFlag"] as? Int, on == 0 { return nil }
+        let combo = settings?["SpokenUIUseSpeakingHotKeyCombo"] as? Int ?? 2101
+        var flags: CGEventFlags = []
+        if combo & 0x100 != 0 { flags.insert(.maskCommand) }
+        if combo & 0x200 != 0 { flags.insert(.maskShift) }
+        if combo & 0x800 != 0 { flags.insert(.maskAlternate) }
+        if combo & 0x1000 != 0 { flags.insert(.maskControl) }
+        return (CGKeyCode(combo & 0xFF), flags)
+    }
+
+    /// 点在系统控制器的哪里。unknown：认不出来，当作可能是暂停或停止。
+    enum ControllerPart: Equatable { case rate, pause, stop, other, outside, unknown }
+
+    /// 按位置认按钮（纯判断，测试用得到；point 从窗口左上角算）。2026-12-13 在 macOS 27.2 上量的：窗口 864×1027，大半是透明的，
+    /// 面板在右下，按钮从左到右是语速、后退、暂停、停止、前进、文字。窗口大小对不上，或者界面从右往左排：不猜。
+    nonisolated static func controllerPart(at point: CGPoint, in size: CGSize, rightToLeft: Bool = Locale.current.language.characterDirection == .rightToLeft) -> ControllerPart {
+        guard !rightToLeft, abs(size.width - 864) <= 2, abs(size.height - 1027) <= 2 else { return .unknown }
+        guard CGRect(x: 518, y: 720, width: 338, height: 104).contains(point) else { return .outside }
+        guard point.y >= 770 else { return .other }
+        switch point.x {
+        case ..<582: return .rate
+        case ..<631: return .other
+        case ..<684: return .pause
+        case ..<737: return .stop
+        default: return .other
         }
     }
 
-    /// 用户点了系统控制器。点的可能是语速：学来的“每个字读多久”不能再用，这一句也不拿来学。
-    func noteControllerClick() {
-        controllerClicked = Date()
+    /// 用户点了系统控制器。
+    func noteControllerClick(_ part: ControllerPart) {
+        let choosingRate = rateMenuOpen && part == .outside
+        rateMenuOpen = part == .rate
+        switch part {
+        case .stop: noteStopRequest()
+        case .pause, .unknown: controllerClicked = Date()
+        // 面板外面：刚点过语速按钮的话是在选语速；不然是面板换了地方，认不出来。
+        case .outside: if !choosingRate { controllerClicked = Date() }
+        case .rate, .other: break
+        }
+        // 点的可能是语速、后退、前进：学来的“每个字读多久”不能再用，这一句也不拿来学。
         selectionPace = selectionPace.filter { !$0.key.hasSuffix("@handed") }
         selectionInterrupted = true
     }
 
-    nonisolated private static func isSpeechController(window number: Int) -> Bool {
+    /// 用户要停：点了控制器的停止，或者按了系统的朗读快捷键。
+    func noteStopRequest() {
+        guard handedOver, stopRequested == nil else { return }
+        stopRequested = Date()
+    }
+
+    /// 这个窗口是系统控制器的话，它的位置和大小（从屏幕左上角算）。
+    nonisolated private static func speechController(window number: Int) -> CGRect? {
         guard number > 0, let id = CGWindowID(exactly: number),
-              let found = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]] else { return false }
-        return found.contains(where: isSpeechController)
+              let found = CGWindowListCopyWindowInfo([.optionIncludingWindow], id) as? [[String: Any]],
+              let window = found.first(where: isSpeechController),
+              let bounds = window[kCGWindowBounds as String] as? NSDictionary else { return nil }
+        return CGRect(dictionaryRepresentation: bounds)
     }
 
     nonisolated private static func isSpeechController(_ window: [String: Any]) -> Bool {
@@ -350,8 +437,9 @@ final class BlockSpeaker: NSObject {
     }
 
     /// 交给系统控制器时，一句停下来以后怎么办（纯判断，测试用得到）。clicked：停下来之前不久用户点过控制器。
+    /// 点了停止、按了朗读快捷键的不到这里来（stopRequested）。
     /// - 没点过：读完了，马上接下一句，控制器才不会在每句之间消失一下。只有明显没读够（读了不到估计的一半）才先等等看：
-    ///   可能是用键盘（⌥Esc、媒体键）停的。
+    ///   可能是用别的办法（媒体键、Siri）停的。
     /// - 点过：控制器还在就是暂停（或者正要消失），等；消失了就是停止。
     nonisolated static func handedOverVerdict(controller: Bool, clicked: Bool, spoke: Double, estimate: Double?) -> SelectionVerdict {
         if !clicked {
@@ -365,9 +453,21 @@ final class BlockSpeaker: NSObject {
     private func handedOverPoll(_ round: Int, speaking: Bool, controller: Bool) {
         let now = Date()
         if controller { controllerSeen = true }
+        if let stopRequested {
+            // 用户要停。已经停了：结束。没停（正好落在两句之间，下一句已经交出去了）：等一小会儿，由应用来停。
+            if selectionHeard, !speaking { selectionSpeaking = false; finishAll(); return }
+            if now.timeIntervalSince(stopRequested) > 0.6 { finishAll(); return }
+            selectionAsk(round)
+            return
+        }
         if speaking {
             if !selectionHeard { selectionHeard = true; selectionHeardAt = now; selectionMissed = false }
-            if selectionQuietSince != nil { selectionQuietSince = nil; selectionInterrupted = true }
+            if selectionQuietSince != nil {
+                selectionQuietSince = nil
+                selectionInterrupted = true
+                // 停了又接着读：刚才那一下点的是继续，不能再算到这一句读完的时候（审查 PR #62）。
+                controllerClicked = .distantPast
+            }
             if !controllerSeen, now.timeIntervalSince(selectionHeardAt) > 0.5 {
                 // 没有系统控制器可用：退回应用自己管。
                 selectionIgnoresController = true
@@ -485,8 +585,8 @@ final class BlockSpeaker: NSObject {
         // 系统控制器那边读完、被停下或一直没开始时，halt() 之前 selectionSpeaking 已经是 false，那里不会清它
         // （审查 PR #61：留着 true 的话，告诉页面的还是“交出去了”，下一次用应用自己的语音读也不出控制条）。
         handedOver = false
-        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
-        clickMonitor = nil
+        stopWatchingController()
+        stopRequested = nil
         index = 0
         offset = 0
         lastLocation = 0
