@@ -179,17 +179,34 @@ enum AdapterScripts {
     })();
     """
 
-    /// 用户 2026-12-15：回答里的表格自己左右抖。ChatGPT 的表格按 scrollWidth > clientWidth 决定要不要换成可横向滚动的加宽排版，
-    /// 网页缩放 110% 时取整有误差，刚好放得下的表格也报告宽出 1px：加宽后放得下，又换回去，一直来回。
-    /// 没加宽时让表格的滚动框取 10px 的整数倍，两个数就取整得一样；表格最多窄 10px。加宽后的排版不碰。
+    /// 用户 2026-12-15：回答里的表格自己左右抖。ChatGPT 的表格按 scrollWidth > clientWidth 决定要不要换成可横向滚动的加宽排版；
+    /// 换过去以后又放得下，就换回来，一直来回。网页缩放不是 100% 时有两个原因：
+    /// 1. WebKit 把 calc(-1 * clamp(…)) 里的长度多乘一次缩放倍数（写成 calc(0px - …) 就不会），加宽排版的负外边距因此偏大，
+    ///    放不下的表格在那里“放得下”。这里用后一种写法重写同样的外边距。
+    /// 2. 取整：110% 时刚好放得下的表格也报告宽出 1px。没加宽时让滚动框取 20px 的整数倍（每一档缩放下都是整数个像素），
+    ///    多出来的用内边距抵掉，表格的宽度和位置不变。只能往大取：往小取会让刚好放得下的表格（例如六列、每列 128px）放不下。
+    ///    加宽后的滚动框同样取整，不然小窗里加宽过的表格，到大窗里放得下了也换不回来。
+    /// 最后，加宽排版里多留 4px，两边的判断差一点点时也不会来回换。
+    /// 选择器和 :lang 的名单照 ChatGPT 自己的规则（只在屏幕显示时；从右到左的语言不用那条左边距）。
     static let tableWidthUserScript = """
     (() => {
       const id = 'cc-table-width';
       // 只在 ChatGPT 主站加；登录页等别的页面保留自己的排版。
       if (location.origin === 'https://chatgpt.com' && !document.getElementById(id)) {
+        const table = '[data-markdown-table][data-wide-block]', scroll = ' > [data-horizontal-scroll]';
+        const rtl = ['ae', 'ar', 'arc', 'bcc', 'bqi', 'ckb', 'dv', 'fa', 'glk', 'he', 'ku', 'mzn', 'nqo', 'pnb', 'ps', 'sd', 'ug', 'ur', 'yi'];
+        const gutter = 'var(--markdown-table-gutter)', panel = 'var(--markdown-table-panel-gutter)';
+        // 滚动框取 20px 的整数倍，多出来的在右边（从右到左时在左边）用内边距抵掉。
+        const rounded = (width) => 'box-sizing: border-box; width: round(up, ' + width + ', 20px); '
+          + 'padding-inline-end: calc(round(up, ' + width + ', 20px) - ' + width + '); ';
         const style = document.createElement('style');
         style.id = id;
-        style.textContent = '[data-markdown-table][data-wide-block]:not([data-scrollable]) > [data-horizontal-scroll] { width: round(down, 100%, 10px); }';
+        style.textContent = '@media screen { '
+          + table + '[data-scrollable] { margin-inline: calc(0px - ' + panel + '); } '
+          + table + '[data-scrollable]' + scroll + ':not(' + rtl.map((l) => ':lang(' + l + ')').join(', ') + ') { margin-left: calc(0px - ' + gutter + '); '
+          + rounded('calc(100% + ' + gutter + ' + ' + panel + ')') + '} '
+          + table + '[data-scrollable]' + scroll + ' > * { box-sizing: border-box; padding-inline-end: 4px; } '
+          + table + ':not([data-scrollable])' + scroll + ' { ' + rounded('100%') + '} }';
         (document.head || document.documentElement).appendChild(style);
       }
       window.__ccRemoveTableWidth = () => document.getElementById(id)?.remove();
