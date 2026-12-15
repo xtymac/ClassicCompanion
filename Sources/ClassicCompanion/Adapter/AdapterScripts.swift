@@ -567,7 +567,7 @@ enum AdapterScripts {
       const marks = typeof Highlight !== 'undefined' && CSS.highlights ? new Highlight() : null;
       const wordMarks = marks ? new Highlight() : null;
       const unmark = () => { if (marks) { marks.clear(); wordMarks.clear(); CSS.highlights.delete(NAME); CSS.highlights.delete(WORD); } };
-      let markedAt = -1;
+      let markedAt = -1, following = false;
       const indexOf = (el) => segments.findIndex(s => s.el.isConnected && (s.el === el || el.contains(s.el)));
       const highlight = (i) => {
         if (!marks) return;
@@ -589,9 +589,10 @@ enum AdapterScripts {
       };
       const state = (s) => {
         mode = s && (s.mode === 'block' || s.mode === 'reader') ? s.mode : null;
-        if (mode === 'reader') highlight(s.index);
+        following = !mode && !!(s && s.handedOver);
+        if (mode === 'reader' || following) highlight(s.index);
         else unmark();
-        // 交给系统控制器时（handedOver）页面不出控制条、不高亮，但各段留着：系统控制器没出现、应用退回自己读时还要按它们高亮
+        // 交给系统控制器时（handedOver）页面不出控制条，只标读到哪一句（用户 12-15）。各段留着：系统控制器没出现、应用退回自己读时还要按它们高亮
         // （审查 2026-12-14：原来这里一并清空，退回以后没有高亮）。读完或停下时应用发来的 handedOver 是 false，那时才清。
         if (mode !== 'reader' && !(s && s.handedOver)) segments = [];
         if (s && s.rate) { spoken.label = String(s.rate).slice(0, 8); spoken.value = parseFloat(s.rate) || spoken.value; }
@@ -604,7 +605,7 @@ enum AdapterScripts {
       };
       // 应用告诉页面语音读到这一段的哪个词（位置按交给应用的文字算）。表格行、代码块没有逐词的位置，只标整段。
       const wordAt = (i, location, length) => {
-        if (!marks || mode !== 'reader' || i !== markedAt) return;
+        if (!marks || (mode !== 'reader' && !following) || i !== markedAt) return;
         const seg = segments[i], range = seg && seg.word && seg.range.startContainer.isConnected ? seg.word(location, length) : null;
         wordMarks.clear();
         if (!range) return;
@@ -669,7 +670,7 @@ enum AdapterScripts {
       };
       const placeAnswer = () => {
         // 点了以后语音要过一会儿才开始、应用才回话：这段时间按钮先显示成停止，不让人觉得没点上。
-        const reading = mode === 'reader' || Date.now() - starting < 1500;
+        const reading = mode === 'reader' || following || Date.now() - starting < 1500;
         ansBtn.textContent = reading ? '\\u25A0' : '\\u25B6';
         ansBtn.setAttribute('aria-label', reading ? 'Stop reading' : 'Read this answer');
         if (!answer || !answer.turn.isConnected || !answer.first.isConnected || mode === 'block') { ansBtn.style.display = 'none'; return; }
@@ -751,7 +752,7 @@ enum AdapterScripts {
       ansBtn.addEventListener('mousedown', (e) => e.preventDefault());
       ansBtn.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation();
-        if (mode === 'reader' || Date.now() - starting < 1500) { starting = 0; post({ type: 'readerStop' }); placeAnswer(); return; }
+        if (mode === 'reader' || following || Date.now() - starting < 1500) { starting = 0; post({ type: 'readerStop' }); placeAnswer(); return; }
         if (answer && answer.first.isConnected && mode !== 'block' && start(answer.first, 'text')) { starting = Date.now(); placeAnswer(); }
       });
       let pointerX = -1, pointerY = -1, scrollFrame = 0;

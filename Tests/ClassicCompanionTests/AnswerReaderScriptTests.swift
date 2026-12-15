@@ -167,7 +167,7 @@ final class AnswerReaderScriptTests: XCTestCase {
         window.__ccReaderState({ mode: 'reader', index: 2, count: 9, paused: false, rate: '1×', handedOver: false });
         [during, \(marked)]
         """) as? [String]
-        XCTAssertEqual(back, ["false", "Second bold sentence here."])
+        XCTAssertEqual(back, ["true", "Second bold sentence here."])
         let ended = try await js(web, """
         window.__ccReaderState({ mode: null, index: 0, count: 0, paused: false, rate: '1×', handedOver: false });
         window.__ccReaderState({ mode: 'reader', index: 2, count: 9, paused: false, rate: '1×', handedOver: false });
@@ -443,14 +443,20 @@ final class AnswerReaderScriptTests: XCTestCase {
         fake.controller = true
         try await Task.sleep(for: .milliseconds(300))
         fake.speaking = false
+        // 没点过控制器：第一句读完，马上接第二句。
+        var seen = try await states(web, until: "null:false", seconds: 0.4)
+        XCTAssertEqual(seen, ["null:true", "null:true"])
+        fake.speaking = true
+        try await Task.sleep(for: .milliseconds(300))
+        fake.speaking = false
         fake.controller = false
-        var seen = try await states(web, until: "null:false")
-        XCTAssertEqual(seen, ["null:true", "null:false"])
+        seen = try await states(web, until: "null:false")
+        XCTAssertEqual(seen, ["null:true", "null:true", "null:false"])
         speaker.followSystemSpeech = false
         speaker.volume = 0
         speaker.read(["One two three."], from: 0, for: web)
         seen = try await states(web, until: "reader:false")
-        XCTAssertEqual(Array(seen.prefix(3)), ["null:true", "null:false", "reader:false"])
+        XCTAssertEqual(Array(seen.prefix(4)), ["null:true", "null:true", "null:false", "reader:false"])
     }
 
     /// 审查 PR #61：在系统控制器上暂停再停止，和点应用的停止一样，最后告诉页面的都是“没在读、没交出去”。
@@ -462,6 +468,7 @@ final class AnswerReaderScriptTests: XCTestCase {
         fake.speaking = true
         fake.controller = true
         try await Task.sleep(for: .milliseconds(300))
+        speaker.noteControllerClick()
         fake.speaking = false
         try await Task.sleep(for: .milliseconds(400))
         var seen = try await js(web, "window.seen") as? [String]
@@ -477,6 +484,65 @@ final class AnswerReaderScriptTests: XCTestCase {
         speaker.userStop(for: web)
         seen = try await states(web, until: "null:false")
         XCTAssertEqual(seen, ["null:true", "null:false"])
+    }
+
+    /// 用户 12-15：系统语音读的时候没有高亮。一句一句交给系统，没点控制器就接下一句；在控制器上暂停再继续，接着读完这一句。
+    func testPausingOnTheSystemControllerThenContinuingGoesOn() async throws {
+        let web = try await blank()
+        let fake = FakeSystemSpeech()
+        let speaker = try await handOver(web, fake)
+        defer { reset(speaker) }
+        fake.speaking = true
+        fake.controller = true
+        try await Task.sleep(for: .milliseconds(300))
+        speaker.noteControllerClick()
+        fake.speaking = false
+        try await Task.sleep(for: .milliseconds(1200))
+        speaker.noteControllerClick()
+        fake.speaking = true
+        try await Task.sleep(for: .milliseconds(900))
+        var seen = try await js(web, "window.seen") as? [String]
+        XCTAssertEqual(seen, ["null:true"], "还是第一句")
+        XCTAssertEqual(speaker.selectionView.string, "One two three.")
+        fake.speaking = false
+        seen = try await states(web, until: "null:false", seconds: 0.4)
+        XCTAssertEqual(seen, ["null:true", "null:true"])
+        XCTAssertEqual(speaker.selectionView.string, "Four five six.")
+    }
+
+    func testHandedOverVerdict() {
+        typealias V = BlockSpeaker.SelectionVerdict
+        func verdict(_ controller: Bool, _ clicked: Bool, _ spoke: Double, _ estimate: Double?) -> V {
+            BlockSpeaker.handedOverVerdict(controller: controller, clicked: clicked, spoke: spoke, estimate: estimate)
+        }
+        XCTAssertEqual(verdict(true, false, 3, nil), .finished)
+        XCTAssertEqual(verdict(true, false, 3, 4), .finished)
+        XCTAssertEqual(verdict(true, false, 1, 4), .wait, "没点过但明显没读够：先看控制器走不走")
+        XCTAssertEqual(verdict(false, false, 1, 4), .stopped)
+        XCTAssertEqual(verdict(false, false, 1.8, 4), .finished)
+        XCTAssertEqual(verdict(true, true, 3.9, 4), .wait, "快读完时点暂停也算暂停")
+        XCTAssertEqual(verdict(false, true, 3.9, 4), .stopped, "快读完时点停止也算停止")
+    }
+
+    /// 交给系统控制器时页面不出控制条，但标出正在读的句子；回答底下的按钮是停止。
+    func testHandedOverReadingIsHighlightedWithoutTheBar() async throws {
+        let web = try await page()
+        let started = try await readFrom(web, "title")
+        XCTAssertTrue(started)
+        let seen = try await js(web, """
+        (() => {
+          const text = (name) => Array.from(CSS.highlights.get(name) || []).map(r => r.toString().replace(/\\s+/g, ' ').trim()).join('|');
+          const say = (index, handedOver) => window.__ccReaderState({ mode: null, index, count: 9, paused: false, rate: '1×', handedOver });
+          const out = [];
+          say(1, true); window.__ccReaderWord(1, 0, 20);
+          out.push(text('cc-reading'), text('cc-reading-word'));
+          say(2, true); out.push(text('cc-reading'), text('cc-reading-word'));
+          out.push(document.getElementById('cc-reader-bar').style.display, document.getElementById('cc-read-answer').getAttribute('aria-label'));
+          say(0, false); out.push(text('cc-reading'));
+          return out;
+        })()
+        """) as? [String]
+        XCTAssertEqual(seen, ["First sentence here.", "First sentence here.", "Second bold sentence here.", "", "none", "Stop reading", ""])
     }
 
     /// 审查 PR #61：交给系统以后一直没开始读（1.5 秒），当读完处理，也要告诉页面“没交出去”。
