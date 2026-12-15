@@ -179,6 +179,23 @@ enum AdapterScripts {
     })();
     """
 
+    /// 用户 2026-12-15：回答里的表格自己左右抖。ChatGPT 的表格按 scrollWidth > clientWidth 决定要不要换成可横向滚动的加宽排版，
+    /// 网页缩放 110% 时取整有误差，刚好放得下的表格也报告宽出 1px：加宽后放得下，又换回去，一直来回。
+    /// 没加宽时让表格的滚动框取 10px 的整数倍，两个数就取整得一样；表格最多窄 10px。加宽后的排版不碰。
+    static let tableWidthUserScript = """
+    (() => {
+      const id = 'cc-table-width';
+      // 只在 ChatGPT 主站加；登录页等别的页面保留自己的排版。
+      if (location.origin === 'https://chatgpt.com' && !document.getElementById(id)) {
+        const style = document.createElement('style');
+        style.id = id;
+        style.textContent = '[data-markdown-table][data-wide-block]:not([data-scrollable]) > [data-horizontal-scroll] { width: round(down, 100%, 10px); }';
+        (document.head || document.documentElement).appendChild(style);
+      }
+      window.__ccRemoveTableWidth = () => document.getElementById(id)?.remove();
+    })();
+    """
+
     /// 按下官方“朗读”按钮（或菜单项）时告诉应用一声（#11）。朗读从加载到出声之间页面如果变成不可见，
     /// WebKit 会暂停还没出声的播放，网页随即取消朗读并提示 “Unable to read this response aloud”。
     /// 应用收到后在一小段时间里不把“窗口被别的窗口完全挡住”算作不可见（WebRuntime.keepVisibleWhileCovered）。
