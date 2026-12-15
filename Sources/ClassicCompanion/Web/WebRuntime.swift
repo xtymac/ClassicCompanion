@@ -278,6 +278,7 @@ final class WebRuntime: NSObject {
         EnhancementScript(source: AdapterScripts.escapeUserScript, injectionTime: .atDocumentEnd, world: .isolated),
         EnhancementScript(source: AdapterScripts.quickHideUserScript, injectionTime: .atDocumentEnd, world: .isolated),
         EnhancementScript(source: AdapterScripts.codeFontUserScript, injectionTime: .atDocumentEnd, world: .isolated),
+        EnhancementScript(source: AdapterScripts.tableWidthUserScript, injectionTime: .atDocumentEnd, world: .isolated),
         EnhancementScript(source: AdapterScripts.readAloudStartUserScript, injectionTime: .atDocumentEnd, world: .isolated),
         EnhancementScript(source: AdapterScripts.readAloudCleanStartUserScript, injectionTime: .atDocumentStart, world: .page),
         EnhancementScript(source: AdapterScripts.readAloudReleaseMediaKeyUserScript, injectionTime: .atDocumentStart, world: .page),
@@ -287,7 +288,7 @@ final class WebRuntime: NSObject {
 
     /// 根据设置注入或移除网页增强脚本（下次页面加载生效）。
     /// 开头的还原只调用这些脚本自己留下的还原函数，没有就什么都不做（removeInstalledEnhancements(from:readAloudToo:)）。
-    /// 开着时只还原不是朗读的四段再重装；朗读的三段（speakBlockUserScript 和页面世界的朗读播放器两段）只在关掉网页增强时还原。
+    /// 开着时只还原不是朗读的五段再重装；朗读的三段（speakBlockUserScript 和页面世界的朗读播放器两段）只在关掉网页增强时还原。
     /// 这一页开着的弹窗（登录等）用的是 WebKit 交来的配置，和这一页共用同一份脚本登记，加载时也装了这些脚本：
     /// 网页增强关着时，弹窗里已经装上的也一并还原（朗读的三段也是）。开着时不动弹窗（它加载时已经装好，再打开的弹窗照登记注入）。
     /// 应用自己的朗读（BlockSpeaker）只会属于这一页：弹窗发来的消息一律不收（userContentController 只认 message.webView === webView），
@@ -320,7 +321,7 @@ final class WebRuntime: NSObject {
     /// 开着的时候重装（比如换了“Esc 隐藏窗口”）会把这些丢掉——控制条和高亮没了、调过的速度退回 1 倍。
     private static func removeInstalledEnhancements(from webView: WKWebView, readAloudToo: Bool) {
         // Remove the installed listener too when enhancements are disabled.
-        webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.(); window.__ccRemoveCodeFont?.(); window.__ccRemoveAutoHide?.()", in: nil, in: .defaultClient) { _ in }
+        webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.(); window.__ccRemoveCodeFont?.(); window.__ccRemoveTableWidth?.(); window.__ccRemoveAutoHide?.()", in: nil, in: .defaultClient) { _ in }
         guard readAloudToo else { return }
         webView.evaluateJavaScript("window.__ccRemoveSpeakBlock?.()", in: nil, in: .defaultClient) { _ in }
         // 后装的先还原：它包在“从头出声”的 play() 外面。

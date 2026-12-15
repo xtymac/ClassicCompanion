@@ -31,12 +31,12 @@ final class EnhancementScriptOriginTests: XCTestCase {
         XCTAssertEqual(web.url, url)
     }
 
-    /// 隔离世界里装的东西：四个还原函数、朗读按钮的标记、阅读位置，和三段样式的个数；
+    /// 隔离世界里装的东西：五个还原函数、朗读按钮的标记、阅读位置，和四段样式的个数；
     /// 应用自己朗读的脚本（speakBlockUserScript）的还原函数、“从这里朗读”的入口，和它加的三个元素（朗读按钮、回答的朗读按钮、控制条）的个数。
     private static let isolatedMarkers = """
-    [typeof window.__ccRemoveEscape, typeof window.__ccRemoveQuickHide, typeof window.__ccRemoveCodeFont,
+    [typeof window.__ccRemoveEscape, typeof window.__ccRemoveQuickHide, typeof window.__ccRemoveCodeFont, typeof window.__ccRemoveTableWidth,
      typeof window.__ccRemoveAutoHide, typeof window.__ccReadAloudStart, typeof window.__ccReadingHold,
-     document.querySelectorAll('#cc-quick-hide, #cc-code-font, #cc-auto-hide').length,
+     document.querySelectorAll('#cc-quick-hide, #cc-code-font, #cc-table-width, #cc-auto-hide').length,
      typeof window.__ccRemoveSpeakBlock, typeof window.__ccReadFrom,
      document.querySelectorAll('#cc-speak-block, #cc-read-answer, #cc-reader-bar').length].join()
     """
@@ -49,9 +49,9 @@ final class EnhancementScriptOriginTests: XCTestCase {
      typeof window[Symbol.for('cc.readAloudRate')], typeof window[Symbol.for('cc.readAloudHold')],
      document.documentElement.hasAttribute('data-cc-read-aloud')].join()
     """
-    private static let installed = ["function,function,function,function,boolean,object,3,function,function,3",
+    private static let installed = ["function,function,function,function,function,boolean,object,4,function,function,3",
                                     "function,function,false,false,false,function,function,false"]
-    private static let absent = ["undefined,undefined,undefined,undefined,undefined,undefined,0,undefined,undefined,0",
+    private static let absent = ["undefined,undefined,undefined,undefined,undefined,undefined,undefined,0,undefined,undefined,0",
                                  "undefined,undefined,true,true,true,undefined,undefined,false"]
 
     private func markers(_ web: WKWebView) async throws -> [String] {
