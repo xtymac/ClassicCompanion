@@ -230,9 +230,13 @@ enum AdapterScripts {
       const btn = document.createElement('button');
       btn.id = 'cc-speak-block';
       btn.type = 'button';
-      btn.style.cssText = 'position:fixed;z-index:2147483000;display:none;width:30px;height:30px;border-radius:15px;border:none;'
+      // 看得见的圆点外面留一圈透明的边，也算按钮（用户 12-14：按钮有时很难移上去）：能点的范围比看见的大，
+      // 也把按钮和这一块之间的空隙盖住。阴影用 filter 画，跟着看得见的圆点，不跟着透明的边。
+      const PAD = 8;
+      btn.style.cssText = 'position:fixed;z-index:2147483000;display:none;box-sizing:border-box;width:46px;height:46px;border-radius:50%;'
+        + 'border:' + PAD + 'px solid transparent;background-clip:padding-box;'
         + 'padding:0;margin:0;cursor:pointer;font:14px/30px system-ui,sans-serif;text-align:center;color:#fff;'
-        + 'background:rgba(60,60,67,.82);box-shadow:0 1px 4px rgba(0,0,0,.3);';
+        + 'background-color:rgba(60,60,67,.82);filter:drop-shadow(0 1px 2px rgba(0,0,0,.3));';
       // 高亮的样式：优先用脚本自己建的样式表（不是页面里的元素，页面重画 head 时不会被带走）；不支持时退回 style 元素。
       // 正在读的句子淡淡地标出来，正在读的词标得深一些。
       const WORD = NAME + '-word';
@@ -434,7 +438,7 @@ enum AdapterScripts {
         const pinned = mode === 'block';
         if (!block || !block.isConnected) {
           if (!pinned) { btn.style.display = 'none'; return; }
-          btn.style.left = (innerWidth - 46) + 'px'; btn.style.top = (innerHeight - 150) + 'px';
+          btn.style.left = (innerWidth - 46 - PAD) + 'px'; btn.style.top = (innerHeight - 150 - PAD) + 'px';
           btn.style.display = 'block';
           return;
         }
@@ -444,7 +448,7 @@ enum AdapterScripts {
         // 这一块比窗口宽（横向滚动）或下沿在窗口外：贴着看得见的那部分的右边、输入框上面。
         // 读单独一块时这一块滚出窗口：停在右下角，还能点停止。
         const size = 24;
-        btn.style.width = btn.style.height = size + 'px';
+        btn.style.width = btn.style.height = (size + PAD * 2) + 'px';
         btn.style.lineHeight = size + 'px';
         btn.style.fontSize = '11px';
         // 所有按钮在同一列：正文那一栏的右边外面。那一栏的右边看这条回答里第一段正文（不在表格、代码里的）；
@@ -460,7 +464,7 @@ enum AdapterScripts {
         let left = Math.max(2, Math.min(right + 6, innerWidth - size - 4));
         let top = Math.max(4, Math.min((lo + hi) / 2 - size / 2, innerHeight - 150));
         if (!visible) { left = innerWidth - 46; top = innerHeight - 150; }
-        btn.style.left = left + 'px'; btn.style.top = top + 'px';
+        btn.style.left = (left - PAD) + 'px'; btn.style.top = (top - PAD) + 'px';
         btn.style.display = 'block';
       };
       const cellsOf = (row) => Array.from(row.cells).map(c => (c.innerText || '').replace(/\\s+/g, ' ').trim());
@@ -567,7 +571,7 @@ enum AdapterScripts {
       const marks = typeof Highlight !== 'undefined' && CSS.highlights ? new Highlight() : null;
       const wordMarks = marks ? new Highlight() : null;
       const unmark = () => { if (marks) { marks.clear(); wordMarks.clear(); CSS.highlights.delete(NAME); CSS.highlights.delete(WORD); } };
-      let markedAt = -1;
+      let markedAt = -1, fresh = false, following = false;
       const indexOf = (el) => segments.findIndex(s => s.el.isConnected && (s.el === el || el.contains(s.el)));
       const highlight = (i) => {
         if (!marks) return;
@@ -580,8 +584,11 @@ enum AdapterScripts {
         if (!range || !range.startContainer.isConnected) return;
         marks.add(range);
         if (CSS.highlights.get(NAME) !== marks) CSS.highlights.set(NAME, marks);
-        // 跟着读到的地方滚动；用户刚自己滚过（4 秒内）就不抢。
-        if (Date.now() - lastWheel < 4000) return;
+        // 跟着读到的地方滚动；用户刚自己滚过（4 秒内）就不抢。用户自己点了开始或跳到某一段后的第一句除外：
+        // 点回答底下的朗读按钮之前多半刚滚到底，第一句在窗口上面看不见，结果一直不滚过去（用户 12-14）。
+        const asked = fresh;
+        fresh = false;
+        if (!asked && Date.now() - lastWheel < 4000) return;
         const r = range.getBoundingClientRect();
         if (!r.height || (r.top >= 70 && r.bottom <= innerHeight - 140)) return;
         const anchor = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
@@ -589,11 +596,12 @@ enum AdapterScripts {
       };
       const state = (s) => {
         mode = s && (s.mode === 'block' || s.mode === 'reader') ? s.mode : null;
-        if (mode === 'reader') highlight(s.index);
+        following = !mode && !!(s && s.handedOver);
+        if (mode === 'reader' || following) highlight(s.index);
         else unmark();
-        // 交给系统控制器时（handedOver）页面不出控制条、不高亮，但各段留着：系统控制器没出现、应用退回自己读时还要按它们高亮
+        // 交给系统控制器时（handedOver）页面不出控制条，只标读到哪一句（用户 12-15）。各段留着：系统控制器没出现、应用退回自己读时还要按它们高亮
         // （审查 2026-12-14：原来这里一并清空，退回以后没有高亮）。读完或停下时应用发来的 handedOver 是 false，那时才清。
-        if (mode !== 'reader' && !(s && s.handedOver)) segments = [];
+        if (mode !== 'reader' && !(s && s.handedOver)) { segments = []; fresh = false; }
         if (s && s.rate) { spoken.label = String(s.rate).slice(0, 8); spoken.value = parseFloat(s.rate) || spoken.value; }
         appPaused = !!(s && s.paused);
         where.textContent = mode && s.count > 1 ? (s.index + 1) + '/' + s.count : '';
@@ -604,7 +612,7 @@ enum AdapterScripts {
       };
       // 应用告诉页面语音读到这一段的哪个词（位置按交给应用的文字算）。表格行、代码块没有逐词的位置，只标整段。
       const wordAt = (i, location, length) => {
-        if (!marks || mode !== 'reader' || i !== markedAt) return;
+        if (!marks || (mode !== 'reader' && !following) || i !== markedAt) return;
         const seg = segments[i], range = seg && seg.word && seg.range.startContainer.isConnected ? seg.word(location, length) : null;
         wordMarks.clear();
         if (!range) return;
@@ -619,7 +627,7 @@ enum AdapterScripts {
       const ansBtn = document.createElement('button');
       ansBtn.id = 'cc-read-answer';
       ansBtn.type = 'button';
-      ansBtn.style.cssText = btn.style.cssText + 'width:24px;height:24px;border-radius:12px;font:11px/24px system-ui,sans-serif;';
+      ansBtn.style.cssText = btn.style.cssText + 'border:none;width:24px;height:24px;border-radius:12px;font:11px/24px system-ui,sans-serif;';
       let answer = null, answerTimer = 0, starting = 0;
       // 真实页面上一个 [data-turn-key] 里是一问一答（2026-11 实测），回答没有自己的容器可认；
       // 回答从隐藏的小标题 h4[data-conversation-role="assistant"] 后面开始。鼠标在这一段里才出按钮，从它后面第一段读起。
@@ -669,7 +677,7 @@ enum AdapterScripts {
       };
       const placeAnswer = () => {
         // 点了以后语音要过一会儿才开始、应用才回话：这段时间按钮先显示成停止，不让人觉得没点上。
-        const reading = mode === 'reader' || Date.now() - starting < 1500;
+        const reading = mode === 'reader' || following || Date.now() - starting < 1500;
         ansBtn.textContent = reading ? '\\u25A0' : '\\u25B6';
         ansBtn.setAttribute('aria-label', reading ? 'Stop reading' : 'Read this answer');
         if (!answer || !answer.turn.isConnected || !answer.first.isConnected || mode === 'block') { ansBtn.style.display = 'none'; return; }
@@ -751,12 +759,28 @@ enum AdapterScripts {
       ansBtn.addEventListener('mousedown', (e) => e.preventDefault());
       ansBtn.addEventListener('click', (e) => {
         e.preventDefault(); e.stopPropagation();
-        if (mode === 'reader' || Date.now() - starting < 1500) { starting = 0; post({ type: 'readerStop' }); placeAnswer(); return; }
+        if (mode === 'reader' || following || Date.now() - starting < 1500) { starting = 0; post({ type: 'readerStop' }); placeAnswer(); return; }
         if (answer && answer.first.isConnected && mode !== 'block' && start(answer.first, 'text')) { starting = Date.now(); placeAnswer(); }
       });
       let pointerX = -1, pointerY = -1, scrollFrame = 0;
+      // 鼠标正朝按钮移过去：路上经过别的段落、表格时按钮先不换过去，不然按钮一边被追一边跳走（用户 12-14：
+      // 按钮有时很难移上去）。方向按最近 4 像素以上的一段位移算，和“指向按钮中心”的夹角在 53 度以内算朝着它；
+      // 鼠标停下来 250 毫秒，按钮才换到鼠标底下的那一块。
+      let aim = { x: -1, y: -1, on: false }, aimTimer = 0;
+      const aiming = (x, y) => {
+        if (aim.x < 0 || mode === 'block' || !block || btn.style.display === 'none') { aim = { x, y, on: false }; return false; }
+        const vx = x - aim.x, vy = y - aim.y, v = Math.hypot(vx, vy);
+        if (v < 4) return aim.on;
+        const b = btn.getBoundingClientRect();
+        const tx = b.left + b.width / 2 - aim.x, ty = b.top + b.height / 2 - aim.y, t = Math.hypot(tx, ty);
+        aim = { x, y, on: t > 0 && (vx * tx + vy * ty) / (v * t) >= 0.6 };
+        return aim.on;
+      };
       const onMove = (e) => {
-        if (e.isTrusted !== false || e.clientX || e.clientY) { pointerX = e.clientX; pointerY = e.clientY; }
+        const real = e.isTrusted !== false || e.clientX || e.clientY;
+        if (real) { pointerX = e.clientX; pointerY = e.clientY; }
+        const toward = real ? aiming(e.clientX, e.clientY) : false;
+        clearTimeout(aimTimer);
         if (e.target === ansBtn) { clearTimeout(answerTimer); return; }
         const over = answerOf(e.target);
         clearTimeout(answerTimer);
@@ -765,7 +789,16 @@ enum AdapterScripts {
         if (e.target === btn) { clearTimeout(hideTimer); return; }
         const [el, k] = hoverFind(e.target);
         clearTimeout(hideTimer);
-        if (el) { if (mode !== 'block') { block = el; kind = k; draw(); } place(); return; }
+        if (el) {
+          if (mode !== 'block') {
+            if (toward && el !== block && block && block.isConnected) {
+              aimTimer = setTimeout(() => { aim.on = false; if (mode !== 'block') { block = el; kind = k; draw(); place(); } }, 250);
+              return;
+            }
+            block = el; kind = k; draw();
+          }
+          place(); return;
+        }
         if (mode !== 'block') hideTimer = setTimeout(() => { block = null; place(); }, 400);
       };
       const onClick = (e) => {
@@ -779,7 +812,7 @@ enum AdapterScripts {
         if (mode === 'reader') {
           // 正在读这条回答：点哪一段旁边的按钮就跳到那一段。
           const i = indexOf(block);
-          if (i >= 0) return post({ type: 'readerJump', index: i });
+          if (i >= 0) { fresh = true; return post({ type: 'readerJump', index: i }); }
         }
         // 代码块、表格：只读这一块（表格一行一段），读完就停。正文：从这一段起读完这条回答。
         const [root, sel] = kind === 'block' ? [block, 'block'] : rootOf(block);
@@ -790,6 +823,7 @@ enum AdapterScripts {
         segments = found;
         const i = kind === 'block' ? 0 : Math.max(indexOf(block), 0);
         if (!post({ type: 'readerStart', segments: found.map(s => s.text), index: i, root: sel })) { segments = []; return false; }
+        fresh = true;
         return true;
       };
       // 右键菜单“从这里朗读”：应用把点的位置（视口坐标）交过来。正文：从这一段读到回答结束；代码块、表格：只读这一块。
@@ -806,7 +840,7 @@ enum AdapterScripts {
             const under = document.elementFromPoint(pointerX, pointerY);
             if (under !== btn) {
               const [el, k] = hoverFind(under);
-              clearTimeout(hideTimer);
+              clearTimeout(hideTimer); clearTimeout(aimTimer);
               if (el) { block = el; kind = k; draw(); } else block = null;
             }
           }
@@ -843,7 +877,7 @@ enum AdapterScripts {
         document.removeEventListener('scroll', onScroll, true);
         document.removeEventListener('wheel', onWheel, { capture: true });
         window.removeEventListener('resize', onScroll);
-        clearTimeout(hideTimer);
+        clearTimeout(hideTimer); clearTimeout(aimTimer);
         unmark();
         clearTimeout(answerTimer); clearInterval(answerPoll);
         btn.remove(); bar.remove(); ansBtn.remove();

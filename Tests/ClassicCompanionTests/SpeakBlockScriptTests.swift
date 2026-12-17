@@ -135,6 +135,52 @@ final class SpeakBlockScriptTests: XCTestCase {
         XCTAssertEqual(inbox.messages.first?.count, 1)
     }
 
+    /// 用户 12-14：按钮有时很难移上去。朝按钮移过去的路上经过表格，按钮留在代码块旁边；背着按钮移到表格上，马上换；
+    /// 停在表格上，过一会儿也换。能点的范围比看得见的圆点大一圈。
+    func testButtonStaysPutWhileThePointerHeadsForIt() async throws {
+        let web = try await page()
+        _ = try await hover(web, "code")
+        // 按钮中心；表格里一个点 (x, y)。
+        let setup = """
+        const b = document.getElementById('cc-speak-block').getBoundingClientRect();
+        const cx = b.left + b.width / 2, cy = b.top + b.height / 2;
+        const cell = document.querySelector('#table td'), t = cell.getBoundingClientRect();
+        const x = t.left + 4, y = t.top + t.height / 2;
+        const move = (px, py) => cell.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: px, clientY: py }));
+        const topNow = () => document.getElementById('cc-speak-block').style.top;
+        """
+        let size = try await js(web, "(() => {" + setup + "return [b.width, b.height, getComputedStyle(document.getElementById('cc-speak-block')).borderTopWidth]; })()") as? [Any]
+        XCTAssertEqual(size?[0] as? Double, 40)
+        XCTAssertEqual(size?[1] as? Double, 40)
+        XCTAssertEqual(size?[2] as? String, "8px")
+        // 朝着按钮：从表格里沿着指向按钮的方向走两步，目标一直是表格里的单元格。
+        let kept = try await js(web, "(() => {" + setup + """
+        const was = topNow();
+        const ux = (cx - x) / Math.hypot(cx - x, cy - y), uy = (cy - y) / Math.hypot(cx - x, cy - y);
+        // 鼠标先在代码块里有一个位置（方向要有前一个位置才算得出来）。
+        document.querySelector('#code code').dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: x - ux * 10, clientY: y - uy * 10 }));
+        move(x, y); move(x + ux * 10, y + uy * 10); move(x + ux * 20, y + uy * 20);
+        return topNow() === was; })()
+        """) as? Bool
+        XCTAssertEqual(kept, true)
+        // 停下来：过一会儿按钮换到表格旁边。
+        try await Task.sleep(for: .milliseconds(400))
+        let afterRest = try await js(web, "(() => {" + setup + "window.__restTop = topNow(); return true; })()") as? Bool
+        XCTAssertEqual(afterRest, true)
+        _ = try await hover(web, "code")
+        let codeTop = try await js(web, "document.getElementById('cc-speak-block').style.top") as? String
+        let restTop = try await js(web, "window.__restTop") as? String
+        XCTAssertNotEqual(restTop, codeTop)
+        // 背着按钮：马上换。
+        let switched = try await js(web, "(() => {" + setup + """
+        const was = topNow();
+        const ux = (cx - x) / Math.hypot(cx - x, cy - y), uy = (cy - y) / Math.hypot(cx - x, cy - y);
+        move(x + ux * 20, y + uy * 20); move(x + ux * 10, y + uy * 10); move(x, y);
+        return topNow() !== was; })()
+        """) as? Bool
+        XCTAssertEqual(switched, true)
+    }
+
     func testRemoveTakesTheButtonAway() async throws {
         let web = try await page()
         let gone = try await js(web, "window.__ccRemoveSpeakBlock(); !document.getElementById('cc-speak-block') && !window.__ccSpeakBlockState") as? Bool
