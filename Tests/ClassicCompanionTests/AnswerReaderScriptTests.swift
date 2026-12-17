@@ -662,18 +662,39 @@ final class AnswerReaderScriptTests: XCTestCase {
         XCTAssertEqual(presses, 0)
     }
 
+    /// 用户 12-17：系统语音读着读着自己停了。中文回答里的英文短句读得比按字数估的快得多，原来当成“被人停了”。
+    /// 没点控制器、没按快捷键，一句读得再快也接下一句。
+    func testASentenceReadMuchFasterThanTheOthersGoesOn() async throws {
+        let web = try await blank()
+        let fake = FakeSystemSpeech()
+        let speaker = BlockSpeaker.shared
+        speaker.followSystemSpeech = true
+        speaker.systemSpeechStub = { (fake.speaking, fake.controller) }
+        defer { reset(speaker) }
+        let slow = "This sentence is read slowly.", fast = String(repeating: "Words that go by very fast. ", count: 4), last = "The last one."
+        speaker.read([slow, fast, last], from: 0, for: web)
+        fake.speaking = true
+        fake.controller = true
+        try await Task.sleep(for: .milliseconds(1500))
+        fake.speaking = false
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(speaker.selectionView.string, fast.trimmingCharacters(in: .whitespaces))
+        fake.speaking = true
+        try await Task.sleep(for: .milliseconds(300))
+        fake.speaking = false
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(speaker.selectionView.string, last, "控制器还在：不等它消失，直接接下一句")
+        fake.controller = false
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(speaker.selectionView.string, last, "没有当成被停下")
+    }
+
     func testHandedOverVerdict() {
         typealias V = BlockSpeaker.SelectionVerdict
-        func verdict(_ controller: Bool, _ clicked: Bool, _ spoke: Double, _ estimate: Double?) -> V {
-            BlockSpeaker.handedOverVerdict(controller: controller, clicked: clicked, spoke: spoke, estimate: estimate)
-        }
-        XCTAssertEqual(verdict(true, false, 3, nil), .finished)
-        XCTAssertEqual(verdict(true, false, 3, 4), .finished)
-        XCTAssertEqual(verdict(true, false, 1, 4), .wait, "没点过但明显没读够：先看控制器走不走")
-        XCTAssertEqual(verdict(false, false, 1, 4), .stopped)
-        XCTAssertEqual(verdict(false, false, 1.8, 4), .finished)
-        XCTAssertEqual(verdict(true, true, 3.9, 4), .wait, "快读完时点暂停也算暂停")
-        XCTAssertEqual(verdict(false, true, 3.9, 4), .stopped, "快读完时点停止也算停止")
+        XCTAssertEqual(BlockSpeaker.handedOverVerdict(controller: true, clicked: false), V.finished)
+        XCTAssertEqual(BlockSpeaker.handedOverVerdict(controller: false, clicked: false), V.finished)
+        XCTAssertEqual(BlockSpeaker.handedOverVerdict(controller: true, clicked: true), V.wait, "点了暂停：等")
+        XCTAssertEqual(BlockSpeaker.handedOverVerdict(controller: false, clicked: true), V.stopped)
     }
 
     /// 交给系统控制器时页面不出控制条，但标出正在读的句子；回答底下的按钮是停止。

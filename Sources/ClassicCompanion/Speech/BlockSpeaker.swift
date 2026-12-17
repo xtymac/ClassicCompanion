@@ -353,9 +353,6 @@ final class BlockSpeaker: NSObject {
         case .outside: if !choosingRate { controllerClicked = Date() }
         case .rate, .other: break
         }
-        // 点的可能是语速、后退、前进：学来的“每个字读多久”不能再用，这一句也不拿来学。
-        selectionPace = selectionPace.filter { !$0.key.hasSuffix("@handed") }
-        selectionInterrupted = true
     }
 
     /// 用户要停：点了控制器的停止，或者按了系统的朗读快捷键。
@@ -438,15 +435,12 @@ final class BlockSpeaker: NSObject {
 
     /// 交给系统控制器时，一句停下来以后怎么办（纯判断，测试用得到）。clicked：停下来之前不久用户点过控制器。
     /// 点了停止、按了朗读快捷键的不到这里来（stopRequested）。
-    /// - 没点过：读完了，马上接下一句，控制器才不会在每句之间消失一下。只有明显没读够（读了不到估计的一半）才先等等看：
-    ///   可能是用别的办法（媒体键、Siri）停的。
+    /// - 没点过：读完了，马上接下一句，控制器才不会在每句之间消失一下。不按读了多久猜是不是被停了（用户 12-17：
+    ///   读着读着自己停了。中文回答里的英文短句读得比按字数估的快得多，被当成“只读了一小半、是被人停的”）。
+    ///   代价：用别的办法（媒体键、Siri）停的认不出来，会接着读下一句。
     /// - 点过：控制器还在就是暂停（或者正要消失），等；消失了就是停止。
-    nonisolated static func handedOverVerdict(controller: Bool, clicked: Bool, spoke: Double, estimate: Double?) -> SelectionVerdict {
-        if !clicked {
-            guard let estimate, spoke < estimate * 0.5 else { return .finished }
-            if controller { return .wait }
-            return estimate >= 2 && spoke < estimate * 0.35 ? .stopped : .finished
-        }
+    nonisolated static func handedOverVerdict(controller: Bool, clicked: Bool) -> SelectionVerdict {
+        guard clicked else { return .finished }
         return controller ? .wait : .stopped
     }
 
@@ -490,18 +484,11 @@ final class BlockSpeaker: NSObject {
         }
         let quiet = selectionQuietSince ?? now
         selectionQuietSince = quiet
-        let spoke = quiet.timeIntervalSince(selectionHeardAt)
-        let estimate = selectionInterrupted ? nil : selectionPace[selectionKey].map { $0 * Double(selectionCount) }
         let clicked = controllerClicked > quiet.addingTimeInterval(-0.6)
-        switch Self.handedOverVerdict(controller: controller, clicked: clicked, spoke: spoke, estimate: estimate) {
+        switch Self.handedOverVerdict(controller: controller, clicked: clicked) {
         case .wait, .paused:
             selectionAsk(round)
         case .finished:
-            // 太短的句子不拿来学：开头结尾的停顿占的比例大，估出来偏长。
-            if !selectionInterrupted, selectionCount >= 20 {
-                let pace = spoke / Double(selectionCount)
-                selectionPace[selectionKey] = selectionPace[selectionKey].map { $0 * 0.6 + pace * 0.4 } ?? pace
-            }
             selectionSpeaking = false
             advance()
         case .stopped:
