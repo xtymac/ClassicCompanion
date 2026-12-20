@@ -186,6 +186,44 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(controller.window?.frame.size, ChatWindowController.quickSize)
     }
 
+    /// 用户 2026-12-07：小窗被系统平铺拉宽成完整模式，拖离屏幕边后系统还原成小窗大小，按钮还当它是完整窗口、要点两次。
+    /// 回到拉宽前的大小时模式跟着回到小窗，窗口不动。
+    func testSystemRestoreAfterWideningReturnsToQuick() throws {
+        let controller = ChatWindowController(webView: WKWebView(), toolbar: EmptyView(), diagnostics: Diagnostics())
+        defer { controller.window?.orderOut(nil) }
+        let window = try XCTUnwrap(controller.window)
+        var shown: [ChatWindowController.Mode] = []
+        controller.onWillShow = { mode in shown.append(mode) }
+        let before = window.frame
+        controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: window))
+        window.setFrame(NSRect(x: 0, y: 0, width: 1920, height: 1000), display: false)
+        controller.enterFullIfDraggedWide()
+        controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: window))
+        XCTAssertEqual(controller.mode, .full)
+
+        let restored = NSRect(origin: NSPoint(x: 300, y: 200), size: before.size)
+        window.setFrame(restored, display: false)
+        XCTAssertEqual(controller.mode, .quick)
+        XCTAssertEqual(shown, [.full, .quick])
+        XCTAssertEqual(window.frame, restored, "只改模式，窗口不动")
+    }
+
+    /// 我们自己切过模式以后，之前拉宽的记录作废：完整窗口碰巧被拖成那个大小也不切回小窗。
+    func testOwnModeSwitchForgetsTheWidening() throws {
+        let controller = ChatWindowController(webView: WKWebView(), toolbar: EmptyView(), diagnostics: Diagnostics())
+        defer { controller.window?.orderOut(nil) }
+        let window = try XCTUnwrap(controller.window)
+        let before = window.frame.size
+        controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: window))
+        window.setFrame(NSRect(x: 0, y: 0, width: 1920, height: 1000), display: false)
+        controller.enterFullIfDraggedWide()
+        controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: window))
+        controller.show(mode: .quick)
+        controller.show(mode: .full)
+        window.setFrame(NSRect(origin: window.frame.origin, size: before), display: false)
+        XCTAssertEqual(controller.mode, .full)
+    }
+
     /// 反方向不自动：完整模式缩小后仍是完整模式，要回小窗用 ⌃⌘F。
     func testDraggingFullNarrowStaysFull() throws {
         let controller = ChatWindowController(webView: WKWebView(), toolbar: EmptyView(), diagnostics: Diagnostics())
