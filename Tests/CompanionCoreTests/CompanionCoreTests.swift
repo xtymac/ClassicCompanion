@@ -24,6 +24,15 @@ import Testing
         #expect(NavigationPolicy.classify(URL(string: "https://accounts.google.evil.example.com/")) == .external)
         #expect(NavigationPolicy.classify(URL(string: "https://accounts.google.c0m/")) == .external)
         #expect(NavigationPolicy.classify(URL(string: "https://www.google.co.jp/search")) == .external)
+        // 形状像地区域名、但不在 Google 公布的清单里：别人能注册的域名，不当成登录页。
+        #expect(NavigationPolicy.classify(URL(string: "https://accounts.google.evl.io/")) == .external)
+        #expect(NavigationPolicy.classify(URL(string: "https://accounts.google.io/")) == .external)
+        #expect(NavigationPolicy.classify(URL(string: "https://accounts.google.com.de/")) == .external)
+        #expect(NavigationPolicy.classify(URL(string: "https://accounts.google.co.jp.evil.io/")) == .external)
+        #expect(NavigationPolicy.classify(URL(string: "https://accounts.google./")) == .external)
+        #expect(NavigationPolicy.classify(URL(string: "https://accounts.google.co.uk/accounts/SetSID")) == .auth)
+        #expect(NavigationPolicy.classify(URL(string: "https://accounts.google.com.tw/accounts/SetSID")) == .auth)
+        #expect(NavigationPolicy.googleRegionSuffixes.count == 187)
     }
 
     @Test func externalAndBlocked() {
