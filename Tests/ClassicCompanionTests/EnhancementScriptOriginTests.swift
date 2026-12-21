@@ -32,13 +32,15 @@ final class EnhancementScriptOriginTests: XCTestCase {
     }
 
     /// 隔离世界里装的东西：四个还原函数、朗读按钮的标记、阅读位置，和三段样式的个数；
-    /// 应用自己朗读的脚本（speakBlockUserScript）的还原函数、“从这里朗读”的入口，和它加的三个元素（朗读按钮、回答的朗读按钮、控制条）的个数。
+    /// 应用自己朗读的脚本（speakBlockUserScript）的还原函数、“从这里朗读”的入口，和它加的三个元素（朗读按钮、回答的朗读按钮、控制条）的个数；
+    /// 折叠回答（collapseAnswerUserScript）的还原函数和它的按钮的个数。
     private static let isolatedMarkers = """
     [typeof window.__ccRemoveEscape, typeof window.__ccRemoveQuickHide, typeof window.__ccRemoveCodeFont,
      typeof window.__ccRemoveAutoHide, typeof window.__ccReadAloudStart, typeof window.__ccReadingHold,
      document.querySelectorAll('#cc-quick-hide, #cc-code-font, #cc-auto-hide').length,
      typeof window.__ccRemoveSpeakBlock, typeof window.__ccReadFrom,
-     document.querySelectorAll('#cc-speak-block, #cc-read-answer, #cc-reader-bar').length].join()
+     document.querySelectorAll('#cc-speak-block, #cc-read-answer, #cc-reader-bar').length,
+     typeof window.__ccRemoveCollapse, document.querySelectorAll('#cc-collapse-answer').length].join()
     """
     /// 页面世界里装的东西：两个还原函数，play()、pause()、URL.createObjectURL 是不是原来的（原生函数），
     /// 应用用来调朗读速度和让路的两个函数，和给控制条看的 html 属性。
@@ -49,9 +51,9 @@ final class EnhancementScriptOriginTests: XCTestCase {
      typeof window[Symbol.for('cc.readAloudRate')], typeof window[Symbol.for('cc.readAloudHold')],
      document.documentElement.hasAttribute('data-cc-read-aloud')].join()
     """
-    private static let installed = ["function,function,function,function,boolean,object,3,function,function,3",
+    private static let installed = ["function,function,function,function,boolean,object,3,function,function,3,function,1",
                                     "function,function,false,false,false,function,function,false"]
-    private static let absent = ["undefined,undefined,undefined,undefined,undefined,undefined,0,undefined,undefined,0",
+    private static let absent = ["undefined,undefined,undefined,undefined,undefined,undefined,0,undefined,undefined,0,undefined,0",
                                  "undefined,undefined,true,true,true,undefined,undefined,false"]
 
     private func markers(_ web: WKWebView) async throws -> [String] {

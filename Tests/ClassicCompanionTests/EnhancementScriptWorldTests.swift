@@ -116,20 +116,20 @@ final class EnhancementScriptWorldTests: XCTestCase {
         try await load(popup)
 
         let pageWorld = "[typeof window[Symbol.for('cc.readAloudReleaseMediaKey')], typeof window[Symbol.for('cc.readAloudCleanStart')]].join()"
-        let isolated = "[typeof window.__ccRemoveEscape, typeof window.__ccRemoveSpeakBlock].join()"
+        let isolated = "[typeof window.__ccRemoveEscape, typeof window.__ccRemoveSpeakBlock, typeof window.__ccRemoveCollapse].join()"
         func installed(_ web: WKWebView) async throws -> [String] {
             [try await web.evaluateJavaScript(pageWorld, contentWorld: .page) as? String ?? "?",
              try await web.evaluateJavaScript(isolated, contentWorld: .defaultClient) as? String ?? "?"]
         }
         for web in [runtime.webView, popup] {
             let state = try await installed(web)
-            XCTAssertEqual(state, ["function,function", "function,function"], "开着时装上了")
+            XCTAssertEqual(state, ["function,function", "function,function,function"], "开着时装上了")
         }
         settings.webEnhancements = false
         runtime.applyEnhancementScripts()
         for web in [runtime.webView, popup] {
             let state = try await installed(web)
-            XCTAssertEqual(state, ["undefined,undefined", "undefined,undefined"], "关掉后还原了")
+            XCTAssertEqual(state, ["undefined,undefined", "undefined,undefined,undefined"], "关掉后还原了")
         }
     }
 
@@ -140,13 +140,13 @@ final class EnhancementScriptWorldTests: XCTestCase {
         try await load(runtime.webView)
         let web = runtime.webView
         let pageMark = "[Symbol.for('cc.readAloudReleaseMediaKey'), Symbol.for('cc.readAloudCleanStart')].map(k => window[k] && window[k].ccMark).join()"
-        let isolatedMark = "[window.__ccRemoveSpeakBlock, window.__ccRemoveEscape].map(f => f && f.ccMark).join()"
+        let isolatedMark = "[window.__ccRemoveSpeakBlock, window.__ccRemoveCollapse, window.__ccRemoveEscape].map(f => f && f.ccMark).join()"
         _ = try await web.evaluateJavaScript("[Symbol.for('cc.readAloudReleaseMediaKey'), Symbol.for('cc.readAloudCleanStart')].forEach(k => { window[k].ccMark = 1; }); 0", contentWorld: .page)
-        _ = try await web.evaluateJavaScript("window.__ccRemoveSpeakBlock.ccMark = 1; window.__ccRemoveEscape.ccMark = 1; 0", contentWorld: .defaultClient)
+        _ = try await web.evaluateJavaScript("window.__ccRemoveSpeakBlock.ccMark = 1; window.__ccRemoveCollapse.ccMark = 1; window.__ccRemoveEscape.ccMark = 1; 0", contentWorld: .defaultClient)
         runtime.applyEnhancementScripts()
         let page = try await web.evaluateJavaScript(pageMark, contentWorld: .page) as? String
         let isolated = try await web.evaluateJavaScript(isolatedMark, contentWorld: .defaultClient) as? String
         XCTAssertEqual(page, "1,1", "页面世界的朗读播放器两段没有重装")
-        XCTAssertEqual(isolated, "1,", "speakBlockUserScript 没有重装，escapeUserScript 重装了")
+        XCTAssertEqual(isolated, "1,1,", "speakBlockUserScript 和 collapseAnswerUserScript 没有重装，escapeUserScript 重装了")
     }
 }
