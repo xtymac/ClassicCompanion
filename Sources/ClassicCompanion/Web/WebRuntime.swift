@@ -720,6 +720,22 @@ final class WebRuntime: NSObject {
         return popupWindowIsOnScreen(window) || isSelectedTab()
     }
 
+    /// 网页发起的下载（下载链接、显示不了的文件）给不给做：和外部链接一样，只在发出它的网页视图在前面（isInFront(_:)）时。
+    /// 留着的标签页、不显示的标签页（和它窗口不在屏幕上的弹窗）：取消，写一行（不带地址和文件名）。不然不显示的标签页的网页
+    /// 能在用户看着别的标签页时往“下载”文件夹里写文件（2026-12-21 复查）。右键菜单的下载是用户在眼前的页面上点的，不走这里。
+    /// 代价：点了下载马上切到别的标签页，下载还没开始的话会被取消，要回到那一页再点一次。
+    func mayDownload(from webView: WKWebView) -> Bool {
+        if isParked {
+            log("download", "留着的标签页要下载：取消")
+            return false
+        }
+        guard isInFront(webView) else {
+            log("download", "不显示的标签页要下载：取消")
+            return false
+        }
+        return true
+    }
+
     /// webView 是不是这一页开着的弹窗的网页视图，并且弹窗的窗口在屏幕上（popupWindowIsOnScreen）。这一页自己的网页视图不是。
     private func isPopupOnScreen(_ webView: WKWebView) -> Bool {
         popupWindow(of: webView).map(popupWindowIsOnScreen) ?? false
@@ -923,11 +939,7 @@ extension WebRuntime: WKNavigationDelegate {
             return (.cancel, preferences)
         }
         if navigationAction.shouldPerformDownload {
-            guard !isParked else {
-                log("download", "留着的标签页要下载：取消")
-                return (.cancel, preferences)
-            }
-            return (.download, preferences)
+            return (mayDownload(from: webView) ? .download : .cancel, preferences)
         }
         // 子框架（例如 Cloudflare 验证 iframe）由网页自行管理
         guard let frame = navigationAction.targetFrame, frame.isMainFrame else { return (.allow, preferences) }
@@ -978,11 +990,8 @@ extension WebRuntime: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         guard !isClosed, owns(webView) else { return .cancel }
-        if !navigationResponse.canShowMIMEType, isParked {
-            log("download", "留着的标签页要下载：取消")
-            return .cancel
-        }
-        return navigationResponse.canShowMIMEType ? .allow : .download
+        if navigationResponse.canShowMIMEType { return .allow }
+        return mayDownload(from: webView) ? .download : .cancel
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
