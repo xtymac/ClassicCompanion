@@ -283,6 +283,8 @@ final class WebRuntime: NSObject {
         EnhancementScript(source: AdapterScripts.readAloudReleaseMediaKeyUserScript, injectionTime: .atDocumentStart, world: .page),
         EnhancementScript(source: AdapterScripts.autoHideUserScript, injectionTime: .atDocumentEnd, world: .isolated),
         EnhancementScript(source: AdapterScripts.speakBlockUserScript, injectionTime: .atDocumentEnd, world: .isolated),
+        // 折叠回答：和朗读的三段一样，开着时重新套用不重装（它记着哪几条折叠了），只在关掉网页增强时还原。
+        EnhancementScript(source: AdapterScripts.collapseAnswerUserScript, injectionTime: .atDocumentEnd, world: .isolated),
     ]
 
     /// 根据设置注入或移除网页增强脚本（下次页面加载生效）。
@@ -316,13 +318,14 @@ final class WebRuntime: NSObject {
     }
 
     /// 把一个网页视图里已经装上的网页增强脚本还原（各脚本自己留下的还原函数；没有装过就什么都不做）。
-    /// readAloudToo：朗读的三段也还原。只在关掉网页增强时这样：它们记着正在读什么、正在播的是哪个播放器、让路的是哪个，
-    /// 开着的时候重装（比如换了“Esc 隐藏窗口”）会把这些丢掉——控制条和高亮没了、调过的速度退回 1 倍。
+    /// readAloudToo：朗读的三段和折叠回答也还原。只在关掉网页增强时这样：朗读的三段记着正在读什么、正在播的是哪个播放器、让路的是哪个，
+    /// 折叠回答记着哪几条折叠了；开着的时候重装（比如换了“Esc 隐藏窗口”）会把这些丢掉——控制条和高亮没了、调过的速度退回 1 倍、
+    /// 折叠的回答全部展开。
     private static func removeInstalledEnhancements(from webView: WKWebView, readAloudToo: Bool) {
         // Remove the installed listener too when enhancements are disabled.
         webView.evaluateJavaScript("window.__ccRemoveEscape?.(); window.__ccRemoveQuickHide?.(); window.__ccRemoveCodeFont?.(); window.__ccRemoveAutoHide?.()", in: nil, in: .defaultClient) { _ in }
         guard readAloudToo else { return }
-        webView.evaluateJavaScript("window.__ccRemoveSpeakBlock?.()", in: nil, in: .defaultClient) { _ in }
+        webView.evaluateJavaScript("window.__ccRemoveSpeakBlock?.(); window.__ccRemoveCollapse?.()", in: nil, in: .defaultClient) { _ in }
         // 后装的先还原：它包在“从头出声”的 play() 外面。
         webView.evaluateJavaScript("window[Symbol.for('cc.readAloudReleaseMediaKey')]?.(); window[Symbol.for('cc.readAloudCleanStart')]?.()", in: nil, in: .page) { _ in }
     }

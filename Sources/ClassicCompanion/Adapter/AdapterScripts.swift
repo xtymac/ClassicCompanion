@@ -895,6 +895,157 @@ enum AdapterScripts {
     })();
     """
 
+    /// 折叠整条回答（用户 12-21：回答太长，想把一条整个收起来）。鼠标在一条回答上时，回答右边的外面、朗读按钮那一列再往右一格，
+    /// 出一个小按钮（跟着停在这条回答看得见的那一段的顶上）；点一下这条回答只留开头三行左右、底下淡出，再点一下展开。
+    /// 回答的范围和朗读脚本一样认：最外层的 [data-turn-key] 是一问一答，回答是隐藏的小标题 h4[data-conversation-role="assistant"]
+    /// 后面的 .markdown（2026-11 登录后的页面实测）；没有 data-turn-key 的一轮不出按钮。
+    /// 折叠只加样式，不改网页结构、不往 ChatGPT 的元素上写东西：一条按那一轮的 data-turn-key 写的规则放在脚本自己的样式表里，
+    /// 所以这一轮滚出去被页面拿掉、滚回来重新挂上时还是折叠的。折叠的记录只在这一页的内存里，重新加载就没了。
+    /// 正在生成的那条（页面上有停止按钮时的最后一轮）不出按钮。只看元素和位置，不读正文，不往应用发消息。
+    /// 可重复注入；关闭网页增强时用 __ccRemoveCollapse 拿掉（开着时重新套用不重装，免得折叠的都展开）。
+    static let collapseAnswerUserScript = """
+    (() => {
+      if (window.__ccRemoveCollapse) return;
+      const TURN = '[data-turn-key]';
+      const HEAD = 'h4[data-conversation-role="assistant"]';
+      const BUSY = '[data-testid="stop-button"], .result-streaming, button[aria-label="Stop streaming"], button[aria-label="Stop generating"]';
+      const SIZE = 24, TOP = 70;
+      const collapsed = new Set();
+      // 规则放在脚本自己建的样式表里（不是页面里的元素，页面重画 head 时不会被带走）；不支持时退回 style 元素。
+      let sheet = null, style = null;
+      try {
+        sheet = new CSSStyleSheet();
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+      } catch (e) {
+        sheet = null;
+        style = document.createElement('style');
+        style.id = 'cc-collapse-style';
+        (document.head || document.documentElement).appendChild(style);
+      }
+      const rules = () => {
+        const text = [...collapsed].map(key => {
+          const k = '[data-turn-key="' + CSS.escape(key) + '"]';
+          return k + ' .markdown:not([data-user-message-bubble] .markdown){max-height:5.4em !important;overflow:hidden !important;'
+            + '-webkit-mask-image:linear-gradient(to bottom,#000 35%,transparent);mask-image:linear-gradient(to bottom,#000 35%,transparent);}';
+        }).join('\\n');
+        if (sheet) sheet.replaceSync(text); else style.textContent = text;
+      };
+      const btn = document.createElement('button');
+      btn.id = 'cc-collapse-answer';
+      btn.type = 'button';
+      btn.style.cssText = 'position:fixed;z-index:2147483000;display:none;width:' + SIZE + 'px;height:' + SIZE + 'px;border-radius:12px;'
+        + 'border:none;padding:0;margin:0;cursor:pointer;color:#fff;background:rgba(60,60,67,.82);box-shadow:0 1px 4px rgba(0,0,0,.3);';
+      const NS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '16'); svg.setAttribute('height', '16');
+      svg.setAttribute('fill', 'none'); svg.setAttribute('stroke', 'currentColor'); svg.setAttribute('stroke-width', '2.2');
+      svg.setAttribute('stroke-linecap', 'round'); svg.setAttribute('stroke-linejoin', 'round'); svg.setAttribute('aria-hidden', 'true');
+      svg.style.cssText = 'display:block;margin:auto;pointer-events:none;';
+      const chevron = document.createElementNS(NS, 'path');
+      svg.appendChild(chevron);
+      btn.appendChild(svg);
+      // 最外层的那一轮。
+      const turnOf = (el) => {
+        let turn = el instanceof Element ? el.closest(TURN) : null;
+        for (let up = turn && turn.parentElement && turn.parentElement.closest(TURN); up; up = up.parentElement && up.parentElement.closest(TURN)) turn = up;
+        return turn && turn.closest('main') ? turn : null;
+      };
+      // 这一轮里回答的几块 .markdown（小标题后面、不在用户消息里、显示着的）。
+      const partsOf = (turn) => {
+        const head = turn.querySelector(HEAD);
+        return [...turn.querySelectorAll('.markdown')].filter(el => !el.closest('[data-user-message-bubble]') && el.getClientRects().length
+          && (!head || (head.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)));
+      };
+      // 正在生成：页面上有停止按钮，这一轮是最后一轮。
+      const generating = (turn) => {
+        if (!document.querySelector(BUSY)) return false;
+        const turns = [...document.querySelectorAll('main ' + TURN)].map(turnOf).filter(Boolean);
+        return turns.length > 0 && turns[turns.length - 1] === turn;
+      };
+      let current = null, hideTimer = 0, pointerX = -1, pointerY = -1, scrollFrame = 0;
+      const place = () => {
+        if (!current || !current.isConnected) { btn.style.display = 'none'; return; }
+        const key = current.getAttribute('data-turn-key');
+        const parts = partsOf(current);
+        if (!key || !parts.length || generating(current)) { btn.style.display = 'none'; return; }
+        const first = parts[0].getBoundingClientRect(), last = parts[parts.length - 1].getBoundingClientRect();
+        if (last.bottom < TOP + 8 || first.top > innerHeight - 40) { btn.style.display = 'none'; return; }
+        const left = Math.max(2, Math.min(first.right + 36, innerWidth - SIZE - 4));
+        const top = Math.max(4, Math.min(Math.max(first.top, TOP), last.bottom - SIZE));
+        const shut = collapsed.has(key);
+        chevron.setAttribute('d', shut ? 'M6 9l6 6 6-6' : 'M6 15l6-6 6 6');
+        btn.setAttribute('aria-label', shut ? 'Expand answer' : 'Collapse answer');
+        btn.title = shut ? 'Expand answer' : 'Collapse answer';
+        btn.style.left = left + 'px'; btn.style.top = top + 'px';
+        btn.style.display = 'block';
+      };
+      // 鼠标在哪一条回答上：在这一轮里、竖直方向在回答那几块的范围里。
+      const answerAt = (target, y) => {
+        const turn = turnOf(target);
+        if (!turn) return null;
+        const parts = partsOf(turn);
+        if (!parts.length) return null;
+        const top = parts[0].getBoundingClientRect().top, bottom = parts[parts.length - 1].getBoundingClientRect().bottom;
+        return y >= top - 8 && y <= bottom + 8 ? turn : null;
+      };
+      const follow = (target, y) => {
+        if (target === btn) { clearTimeout(hideTimer); return; }
+        const over = answerAt(target, y);
+        clearTimeout(hideTimer);
+        if (over) { current = over; place(); return; }
+        hideTimer = setTimeout(() => { current = null; place(); }, 400);
+      };
+      const onMove = (e) => {
+        pointerX = e.clientX; pointerY = e.clientY;
+        follow(e.target, e.clientY);
+      };
+      const onScroll = () => {
+        if (scrollFrame) return;
+        scrollFrame = setTimeout(() => {
+          scrollFrame = 0;
+          if (pointerX >= 0) follow(document.elementFromPoint(pointerX, pointerY), pointerY);
+          else place();
+        }, 30);
+      };
+      const scrollerOf = (el) => {
+        for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+          if (p.scrollHeight > p.clientHeight && /(auto|scroll|overlay)/.test(getComputedStyle(p).overflowY)) return p;
+        }
+        return document.scrollingElement;
+      };
+      btn.addEventListener('mousedown', (e) => e.preventDefault());
+      btn.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const turn = current;
+        const key = turn && turn.isConnected && turn.getAttribute('data-turn-key');
+        if (!key) return;
+        if (collapsed.has(key)) collapsed.delete(key); else collapsed.add(key);
+        rules();
+        // 收起时这条回答的开头已经在窗口上面：滚回来，让收起后的那几行露出来。
+        if (collapsed.has(key)) {
+          const parts = partsOf(turn);
+          const top = parts.length ? parts[0].getBoundingClientRect().top : 0;
+          if (parts.length && top < TOP) { const sc = scrollerOf(turn); if (sc) sc.scrollTop += top - TOP - 10; }
+        }
+        place();
+      });
+      document.addEventListener('mousemove', onMove, true);
+      document.addEventListener('scroll', onScroll, true);
+      window.addEventListener('resize', onScroll);
+      document.documentElement.appendChild(btn);
+      window.__ccRemoveCollapse = () => {
+        document.removeEventListener('mousemove', onMove, true);
+        document.removeEventListener('scroll', onScroll, true);
+        window.removeEventListener('resize', onScroll);
+        clearTimeout(hideTimer); clearTimeout(scrollFrame);
+        btn.remove();
+        if (style) style.remove();
+        if (sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(x => x !== sheet);
+        delete window.__ccRemoveCollapse;
+      };
+    })();
+    """
+
     /// 滚动时收起输入框，阅读空间更大。完整窗口和小窗都收（用户 11-29：小窗也要）。
     /// 标签栏不动（用户 11-29 选的：只收输入框。疑似原因、没有证实：标签栏滑走时网页区域一帧一帧变高，网页跟不上，贴在底部的输入框跟着抖）。
     /// 方向（用户 11-29，这台 Mac 开着自然滚动）：
