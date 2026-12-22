@@ -53,15 +53,31 @@ public enum NavigationPolicy {
 
     /// Google 登录完成后会跳转到地区账号域名（例如 accounts.google.co.jp）和 accounts.youtube.com 写入登录状态。
     /// 2026-11-03 实测：缺少地区域名时，跳转被交给外部浏览器，登录流程中断（Google 400）。
+    /// 只认 Google 自己公布的地区域名（googleRegionSuffixes）。原来只看形状（accounts.google. 后面一两段、每段两三个字母），
+    /// 别人注册的域名也能长成这样（例如 accounts.google.evl.io），会被当成登录页留在应用里加载（2026-12-21 复查）。
     static func isGoogleAccountsHost(_ host: String) -> Bool {
         if host == "accounts.youtube.com" { return true }
         let prefix = "accounts.google."
         guard host.hasPrefix(prefix) else { return false }
-        // 后缀只允许形如 com / co.jp / com.hk / de 的国家或地区域名
-        let tld = host.dropFirst(prefix.count).split(separator: ".", omittingEmptySubsequences: false)
-        guard (1...2).contains(tld.count) else { return false }
-        return tld.allSatisfy { part in (2...3).contains(part.count) && part.allSatisfy { $0.isASCII && $0.isLetter } }
+        return googleRegionSuffixes.contains(String(host.dropFirst(prefix.count)))
     }
+
+    /// google. 后面的地区后缀，取自 Google 公布的清单 https://www.google.com/supported_domains（2026-12-21，187 个）。
+    /// 清单里没有的新地区域名会被交给外部浏览器（登录在那一步中断）：出现时在这里补上。
+    static let googleRegionSuffixes: Set<String> = [
+        "ad", "ae", "al", "am", "as", "at", "az", "ba", "be", "bf", "bg", "bi", "bj", "bs", "bt", "by", "ca", "cat", "cd", "cf",
+        "cg", "ch", "ci", "cl", "cm", "cn", "co.ao", "co.bw", "co.ck", "co.cr", "co.id", "co.il", "co.in", "co.jp", "co.ke",
+        "co.kr", "co.ls", "co.ma", "co.mz", "co.nz", "co.th", "co.tz", "co.ug", "co.uk", "co.uz", "co.ve", "co.vi", "co.za",
+        "co.zm", "co.zw", "com", "com.af", "com.ag", "com.ar", "com.au", "com.bd", "com.bh", "com.bn", "com.bo", "com.br",
+        "com.bz", "com.co", "com.cu", "com.cy", "com.do", "com.ec", "com.eg", "com.et", "com.fj", "com.gh", "com.gi", "com.gt",
+        "com.hk", "com.jm", "com.kh", "com.kw", "com.lb", "com.ly", "com.mm", "com.mt", "com.mx", "com.my", "com.na", "com.ng",
+        "com.ni", "com.np", "com.om", "com.pa", "com.pe", "com.pg", "com.ph", "com.pk", "com.pr", "com.py", "com.qa", "com.sa",
+        "com.sb", "com.sg", "com.sl", "com.sv", "com.tj", "com.tr", "com.tw", "com.ua", "com.uy", "com.vc", "com.vn", "cv",
+        "cz", "de", "dj", "dk", "dm", "dz", "ee", "es", "fi", "fm", "fr", "ga", "ge", "gg", "gl", "gm", "gr", "gy", "hn", "hr",
+        "ht", "hu", "ie", "im", "iq", "is", "it", "je", "jo", "kg", "ki", "kz", "la", "li", "lk", "lt", "lu", "lv", "md", "me",
+        "mg", "mk", "ml", "mn", "mu", "mv", "mw", "ne", "nl", "no", "nr", "nu", "pl", "pn", "ps", "pt", "ro", "rs", "ru", "rw",
+        "sc", "se", "sh", "si", "sk", "sm", "sn", "so", "sr", "st", "td", "tg", "tl", "tm", "tn", "to", "tt", "vu", "ws",
+    ]
 
     /// Google 登录请求（accounts.google.com 的 /o/oauth2/auth、/o/oauth2/v2/auth，带 client_id）没有 prompt 参数时，
     /// 返回补上 prompt=select_account 的地址；别的都是 nil（不改）。

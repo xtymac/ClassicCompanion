@@ -98,7 +98,22 @@ final class ImageViewerPopupTests: XCTestCase {
         XCTAssertEqual(lines(diagnostics).last, "[nav] 不显示的标签页要开弹窗：不开")
     }
 
-    /// 下载先取消（不写文件），只看交给运行时以后它接不接（代理是不是运行时）。
+    /// 网页发起的下载只在发出它的网页视图在前面时给做（mayDownload(from:)）。
+    func testPageStartedDownloadsAreAllowedOnlyFromThePageInFront() {
+        let (runtime, diagnostics) = makeRuntime()
+        XCTAssertTrue(runtime.mayDownload(from: runtime.webView))
+
+        runtime.isSelectedTab = { false }
+        XCTAssertFalse(runtime.mayDownload(from: runtime.webView))
+        XCTAssertEqual(lines(diagnostics).last, "[download] 不显示的标签页要下载：取消")
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let stranger = WKWebView(frame: NSRect(x: 0, y: 0, width: 200, height: 200), configuration: config)
+        runtime.isSelectedTab = { true }
+        XCTAssertFalse(runtime.mayDownload(from: stranger))
+    }
+
     func testContextMenuDownloadsAreTakenOnlyFromThePagesOwnWebViews() async throws {
         let (runtime, diagnostics) = makeRuntime()
         let config = WKWebViewConfiguration()
