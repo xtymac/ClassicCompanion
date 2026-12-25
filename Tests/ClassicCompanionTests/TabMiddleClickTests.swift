@@ -169,7 +169,7 @@ final class TabMiddleClickTests: XCTestCase {
         XCTAssertFalse(onTopBar.isDescendant(of: host))
     }
 
-    /// 标签栏用的位置和 SwiftUI 真的排出来的一样（只量 NSHostingView，不建窗口）：480 宽、4 个标签，每个标题那一块
+    /// 标签栏用的位置和 SwiftUI 真的排出来的一样（只量 NSHostingView，不建窗口）：640 宽、4 个标签，每个标题那一块
     /// （标签左边留 10 点、右边 × 那一块 26 点）的正中、胶囊的左右两头都找得到这个标签，胶囊外面一点（间距、边距）找不到。
     func testTheHitAreaMatchesTheLaidOutTabs() throws {
         let name = "TabMiddleClickTests-\(UUID().uuidString)"
@@ -186,7 +186,7 @@ final class TabMiddleClickTests: XCTestCase {
                      newTabButton: TabBarRules.NewTabButton(dimmed: false, clickable: true, explainsLimit: false))
         let box = MiddleClickFramesBox()
         let host = TabBarHost(rootView: TabBarView(model: model, appearance: appearance, onTitleFrames: { box.frames = $0 }))
-        host.frame = NSRect(x: 0, y: 0, width: 480, height: TabBarView.height)
+        host.frame = NSRect(x: 0, y: 0, width: 640, height: TabBarView.height)
         host.layoutSubtreeIfNeeded()
         let deadline = Date().addingTimeInterval(2)
         while box.frames.count < ids.count, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
@@ -201,6 +201,102 @@ final class TabMiddleClickTests: XCTestCase {
             XCTAssertNil(host.tab(at: NSPoint(x: right + 1, y: title.midY)))
         }
     }
+    /// 标签放不下时横向滚动：滚轮事件交给落点上的视图能到标签栏；SwiftUI 排出来的位置和 tabRects、tab(at:) 一样跟着滚；
+    /// 换了选中的标签、变窄以后滚到它露出来；只是关了别的标签、改了标题时不跳。＋ 不动，滚到 ＋ 下面的标签点不着。
+    func testTabsScrollWhenTheyDoNotFit() throws {
+        let name = "TabMiddleClickTests-\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let appearance = PageAppearance(defaults: try XCTUnwrap(UserDefaults(suiteName: name)))
+        var list = TabList()
+        var ids = [list.selected]
+        while ids.count < 12 {
+            guard case .added(let id) = list.append(select: false) else { return XCTFail("加不进去") }
+            ids.append(id)
+        }
+        let model = TabBarModel()
+        func show(_ ids: [TabID], selected: TabID, title: String? = nil) {
+            model.update(items: ids.map { TabBarModel.Item(id: $0, title: title, isSelected: $0 == selected) },
+                         newTabButton: TabBarRules.NewTabButton(dimmed: false, clickable: true, explainsLimit: false))
+        }
+        show(ids, selected: ids[0])
+        var selected: [TabID] = [], added = 0
+        model.onSelect = { selected.append($0) }
+        model.onNewTab = { added += 1 }
+        let box = MiddleClickFramesBox()
+        let host = TabBarHost(rootView: TabBarView(model: model, appearance: appearance, onTitleFrames: { box.frames = $0 }))
+        // 没放上过屏幕的窗口，SwiftUI 的按钮收不到左键：放到屏幕外很远的地方，用户看不见，也不拿焦点。
+        let window = OffscreenWindow(contentRect: NSRect(x: -30000, y: -30000, width: 640, height: TabBarView.height),
+                                     styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        func settle() { host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        func checkLayout(_ ids: [TabID], line: UInt = #line) throws {
+            settle()
+            for (id, rect) in zip(ids, host.tabRects()) {
+                XCTAssertEqual(try XCTUnwrap(box.frames[id], line: line).minX - 10, rect.minX, accuracy: 0.5, line: line)
+            }
+        }
+        func wheel(_ dx: Int32, _ dy: Int32) throws {
+            let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0))
+            let target = try XCTUnwrap(host.hitTest(NSPoint(x: 300, y: host.bounds.midY)))
+            target.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: cg)))
+        }
+        func click(_ point: NSPoint) throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                                  timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                                  clickCount: 1, pressure: 1)))
+            }
+            settle()
+        }
+
+        try checkLayout(ids)
+        XCTAssertEqual(model.scroll, 0)
+        XCTAssertEqual(host.tabRects()[0].width, 120)
+        try wheel(-100, 0)
+        XCTAssertEqual(model.scroll, 100)
+        try wheel(0, -50)
+        XCTAssertEqual(model.scroll, 150, "只有上下的滚轮也算")
+        try checkLayout(ids)
+        XCTAssertEqual(host.tab(at: NSPoint(x: 1, y: host.bounds.midY)), ids[1])
+        // 悬停提示的区域跟着滚，只有露出来的一段：滚出左边的第一个没有，＋ 上也没有。
+        XCTAssertEqual(host.registeredToolTipRects.first?.minX, 0)
+        XCTAssertEqual(host.registeredToolTipRects.first?.maxX ?? 0, host.tabRects()[1].maxX, accuracy: 0.01)
+        XCTAssertEqual(host.registeredToolTipRects.last?.maxX ?? 0, TabBarRules.tabsViewport(availableWidth: 640), accuracy: 0.01)
+        // 点的是看得见的那个；＋ 上点到的是 ＋，不是滚在它下面的标签。
+        let mid = host.bounds.midY
+        try click(NSPoint(x: host.tabRects()[2].midX - 20, y: mid))
+        XCTAssertEqual(selected, [ids[2]])
+        XCTAssertNil(host.tab(at: NSPoint(x: 615, y: mid)))
+        try click(NSPoint(x: 615, y: mid))
+        XCTAssertEqual(selected, [ids[2]])
+        XCTAssertEqual(added, 1)
+        // 标题变了、关了别的：不跳。
+        show(ids, selected: ids[0], title: "Trip plan")
+        XCTAssertEqual(model.scroll, 150)
+        show(Array(ids.dropLast()), selected: ids[0])
+        XCTAssertEqual(model.scroll, 150)
+        // 选中最后一个：滚到头。再选第一个：滚回来。
+        show(ids, selected: ids[11])
+        XCTAssertEqual(model.scroll, 898)
+        try checkLayout(ids)
+        try wheel(-500, 0)
+        XCTAssertEqual(model.scroll, 898, "到头了")
+        show(ids, selected: ids[0])
+        XCTAssertEqual(model.scroll, 0)
+        // 完整窗口里放得下，变窄以后选中的还看得到。
+        show(ids, selected: ids[11])
+        window.setContentSize(NSSize(width: 1800, height: TabBarView.height))
+        settle()
+        XCTAssertEqual(host.tabRects()[0].minX, TabBarRules.sideMargin)
+        window.setContentSize(NSSize(width: 640, height: TabBarView.height))
+        XCTAssertEqual(host.tabRects()[11].maxX, TabBarRules.tabsViewport(availableWidth: 640), accuracy: 0.01)
+        try checkLayout(ids)
+    }
+
     /// 悬停提示（TabBarHost）：每个标签一块提示区域，和点中的位置一致；提示文字是完整标题，没有标题时是“新聊天”，
     /// 间距和边距上没有提示；标签数变了，区域跟着变。
     func testHoverShowsTheFullTitle() throws {
@@ -250,6 +346,10 @@ final class TabMiddleClickTests: XCTestCase {
     }
 }
 
+
+private final class OffscreenWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
 
 @MainActor
 private final class MiddleClickFramesBox {

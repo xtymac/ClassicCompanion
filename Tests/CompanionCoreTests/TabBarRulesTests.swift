@@ -39,12 +39,16 @@ import Testing
         #expect(TabBarRules.showsBar(tabCount: 4))
     }
 
-    /// 480 宽、4 个标签：(480 − 2×12 − 3×4 − 4 − 26) ÷ 4 = 103.5。标签、间距、边距、＋ 加起来正好是整个宽度；再窄也不给负数。
+    /// 640 宽、4 个标签：(640 − 2×12 − 3×4 − 4 − 26) ÷ 4 = 143.5。放得下时标签、间距、边距、＋ 加起来正好是整个宽度；
+    /// 平分不到 120 时就是 120。
     @Test func equalTabWidths() {
-        #expect(TabBarRules.tabWidth(availableWidth: 480, tabCount: 4) == 103.5)
+        #expect(TabBarRules.tabWidth(availableWidth: 640, tabCount: 4) == 143.5)
+        #expect(TabBarRules.tabWidth(availableWidth: 480, tabCount: 4) == 120)
+        #expect(TabBarRules.tabWidth(availableWidth: 640, tabCount: 12) == 120)
         #expect(TabBarRules.tabWidth(availableWidth: 640, tabCount: 2) == (640 - 24 - 4 - 4 - 26) / 2)
-        for width in [480.0, 640, 1000] {
+        for width in [640.0, 1000] {
             for count in 1...4 {
+                #expect(TabBarRules.maxScroll(availableWidth: width, tabCount: count) == 0)
                 let tab = TabBarRules.tabWidth(availableWidth: width, tabCount: count)
                 let total = 2 * TabBarRules.sideMargin + Double(count) * tab + Double(count) * TabBarRules.gap
                     + TabBarRules.newTabButtonWidth
@@ -57,23 +61,54 @@ import Testing
         #expect(TabBarRules.tabWidth(availableWidth: 480, tabCount: 0) == 0)
     }
 
-    /// 中键点到第几个标签：480 宽、4 个标签（103.5 宽）时第 i 个占 [12 + 107.5 i, 再加 103.5)；边距、间距、＋、更右边是 nil。
+    /// 放不下时的滚动：640 宽、12 个标签（120 宽）。露出来的一段是 640 − 12 − 26 − 4 = 598，标签一共到 12 + 12×120 + 11×4 = 1496，
+    /// 最多滚 898。选中的标签滚最少的一段露出来；点的位置照滚动以后的算，＋ 上、露出来的一段外面不算。
+    @Test func scrollingTabs() {
+        let width = 640.0, count = 12
+        #expect(TabBarRules.maxScroll(availableWidth: width, tabCount: count) == 898)
+        #expect(TabBarRules.clampedScroll(-5, availableWidth: width, tabCount: count) == 0)
+        #expect(TabBarRules.clampedScroll(5000, availableWidth: width, tabCount: count) == 898)
+        #expect(TabBarRules.clampedScroll(300, availableWidth: width, tabCount: 3) == 0, "放得下了")
+        func reveal(_ index: Int, from scroll: Double) -> Double {
+            TabBarRules.scroll(revealing: index, from: scroll, availableWidth: width, tabCount: count)
+        }
+        #expect(reveal(0, from: 0) == 0)
+        #expect(reveal(3, from: 0) == 0, "本来就露着")
+        #expect(reveal(4, from: 0) == 30, "第五个露了一半：滚到它的右边正好露出来")
+        #expect(reveal(11, from: 0) == 898)
+        #expect(reveal(0, from: 898) == 0)
+        for index in 0..<count {
+            for start in [0.0, 333, 898] {
+                let scroll = reveal(index, from: start)
+                let left = 12 + Double(index) * 124 - scroll
+                #expect(left >= 12 && left + 120 <= 598, "\(index) \(start)")
+                for x in [left, left + 60, left + 119.9] {
+                    #expect(TabBarRules.tabIndex(atX: x, availableWidth: width, tabCount: count, scroll: scroll) == index)
+                }
+            }
+        }
+        for x in [-1.0, 598, 610, 639] {
+            #expect(TabBarRules.tabIndex(atX: x, availableWidth: width, tabCount: count, scroll: 300) == nil, "\(x)")
+        }
+    }
+
+    /// 中键点到第几个标签：476 宽、3 个标签（138 宽）时第 i 个占 [12 + 142 i, 再加 138)；边距、间距、＋、更右边是 nil。
     /// 各种宽度和个数下每个标签的正中、两头都找得到它自己。没有标签、宽度是 0 时都是 nil。
     @Test func tabIndexAtX() {
-        func index(_ x: Double) -> Int? { TabBarRules.tabIndex(atX: x, availableWidth: 480, tabCount: 4) }
+        func index(_ x: Double) -> Int? { TabBarRules.tabIndex(atX: x, availableWidth: 476, tabCount: 3) }
         #expect(index(0) == nil)
         #expect(index(11.9) == nil)
         #expect(index(12) == 0)
-        #expect(index(115.4) == 0)
-        #expect(index(115.5) == nil, "间距")
-        #expect(index(119.4) == nil, "间距")
-        #expect(index(119.5) == 1)
-        #expect(index(437.9) == 3)
-        #expect(index(438) == nil, "最后一个和 ＋ 之间的间距")
-        #expect(index(455) == nil, "＋")
+        #expect(index(149.9) == 0)
+        #expect(index(150) == nil, "间距")
+        #expect(index(153.9) == nil, "间距")
+        #expect(index(154) == 1)
+        #expect(index(433.9) == 2)
+        #expect(index(434) == nil, "最后一个和 ＋ 之间的间距")
+        #expect(index(450) == nil, "＋")
         #expect(index(470) == nil, "右边的边距")
         #expect(index(1000) == nil)
-        for width in [480.0, 640, 1000] {
+        for width in [640.0, 1000] {
             for count in 1...4 {
                 let tab = TabBarRules.tabWidth(availableWidth: width, tabCount: count)
                 for i in 0..<count {

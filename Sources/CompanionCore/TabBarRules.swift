@@ -42,23 +42,56 @@ public enum TabBarRules {
     /// 末尾 ＋ 按钮的宽度（点）。
     public static let newTabButtonWidth: Double = 26
 
-    /// 每个标签的宽度（标签一样宽，平分可用的宽度）。availableWidth 是标签栏的整个宽度（含两边边距）。
+    /// 标签最窄多少（点）。再多的标签不继续变窄，标签栏横向滚动（用户 2026-12-15：小窗里标签多了一个字都看不到）。
+    /// 标题占 120 − 10 − 26 = 84 点，12 点的字大约 7 个汉字。
+    public static let minTabWidth: Double = 120
+
+    /// 每个标签的宽度（标签一样宽，平分可用的宽度，不窄于 minTabWidth）。availableWidth 是标签栏的整个宽度（含两边边距）。
     /// 宽度 = (availableWidth − 2 × sideMargin − (tabCount − 1) × gap − gap − newTabButtonWidth) ÷ tabCount。
-    /// 480 宽、4 个标签：(480 − 24 − 12 − 4 − 26) ÷ 4 = 103.5。
-    /// 不小于 0（窗口再窄也不给负数）；tabCount 小于 1 时是 0。
+    /// 640 宽、4 个标签：(640 − 24 − 12 − 4 − 26) ÷ 4 = 143.5；5 个平分只有 114，用 120，放不下的滚动。
+    /// tabCount 小于 1 时是 0。
     public static func tabWidth(availableWidth: Double, tabCount: Int) -> Double {
         guard tabCount >= 1 else { return 0 }
         let count = Double(tabCount)
         let fixed = 2 * sideMargin + (count - 1) * gap + gap + newTabButtonWidth
-        return max(0, (availableWidth - fixed) / count)
+        return max(minTabWidth, (availableWidth - fixed) / count)
+    }
+
+    /// 标签能露出来的那一段的宽度：从标签栏左边到 ＋ 前面的间距。＋ 一直在右边，不跟着滚。
+    public static func tabsViewport(availableWidth: Double) -> Double {
+        max(0, availableWidth - sideMargin - newTabButtonWidth - gap)
+    }
+
+    /// 最多能滚多远（点）；标签都放得下时是 0。
+    public static func maxScroll(availableWidth: Double, tabCount: Int) -> Double {
+        guard tabCount >= 1 else { return 0 }
+        let count = Double(tabCount)
+        let content = sideMargin + count * tabWidth(availableWidth: availableWidth, tabCount: tabCount) + (count - 1) * gap
+        let extra = content - tabsViewport(availableWidth: availableWidth)
+        return extra > 0.01 ? extra : 0
+    }
+
+    /// 滚动量收进 0…maxScroll（关了标签、窗口变宽以后原来的可能太大）。
+    public static func clampedScroll(_ scroll: Double, availableWidth: Double, tabCount: Int) -> Double {
+        min(max(0, scroll), maxScroll(availableWidth: availableWidth, tabCount: tabCount))
+    }
+
+    /// 让第 index 个标签整个露出来要滚到哪里：已经整个露着时不动，否则滚最少的一段（左边留出 sideMargin）。
+    public static func scroll(revealing index: Int, from scroll: Double, availableWidth: Double, tabCount: Int) -> Double {
+        let width = tabWidth(availableWidth: availableWidth, tabCount: tabCount)
+        let left = sideMargin + Double(index) * (width + gap)
+        let lowest = left + width - tabsViewport(availableWidth: availableWidth)
+        let wanted = min(max(clampedScroll(scroll, availableWidth: availableWidth, tabCount: tabCount), lowest), left - sideMargin)
+        return clampedScroll(wanted, availableWidth: availableWidth, tabCount: tabCount)
     }
 
     /// 横向位置 x（从标签栏左边量）落在第几个标签上（从 0 数）：第 i 个占 [sideMargin + i × (宽度 + gap), 再加一个宽度)，
-    /// 宽度是 tabWidth(availableWidth:tabCount:)。落在边距、标签之间的间距、＋ 上或更右边时是 nil。中键关标签页用（TabBarHost）。
-    public static func tabIndex(atX x: Double, availableWidth: Double, tabCount: Int) -> Int? {
+    /// 宽度是 tabWidth(availableWidth:tabCount:)；滚动了 scroll 时都往左移这么多。落在边距、标签之间的间距、＋ 上或更右边时是 nil。
+    /// 中键关标签页、悬停提示用（TabBarHost）。
+    public static func tabIndex(atX x: Double, availableWidth: Double, tabCount: Int, scroll: Double = 0) -> Int? {
         let width = tabWidth(availableWidth: availableWidth, tabCount: tabCount)
-        guard width > 0, x >= sideMargin else { return nil }
-        let offset = x - sideMargin
+        let offset = x + scroll - sideMargin
+        guard width > 0, x >= 0, x < tabsViewport(availableWidth: availableWidth), offset >= 0 else { return nil }
         let index = Int((offset / (width + gap)).rounded(.down))
         guard index < tabCount, offset - Double(index) * (width + gap) < width else { return nil }
         return index

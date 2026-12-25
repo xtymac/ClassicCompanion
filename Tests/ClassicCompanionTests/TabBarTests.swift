@@ -113,7 +113,7 @@ final class TabBarTests: XCTestCase {
         XCTAssertTrue(window.firstResponder === selected.runtime.webView)
     }
 
-    /// 只量 NSHostingView（不建窗口）：480 宽、4 个标签时标签栏 32 点高；鼠标在不在标签上（× 显示、藏起），
+    /// 只量 NSHostingView（不建窗口）：640 宽、4 个标签时标签栏 32 点高；鼠标在不在标签上（× 显示、藏起），
     /// 每个标题那一块的位置都一样，选中的（× 一直显示）和不选中的一样宽：× 的位置一直留着。宿主视图不当第一响应者。
     func testTheTitleKeepsItsPlaceWhenTheCloseButtonShows() throws {
         let name = "TabBarTests-\(UUID().uuidString)"
@@ -137,7 +137,7 @@ final class TabBarTests: XCTestCase {
             let host = TabBarHost(rootView: view)
             XCTAssertFalse(host.acceptsFirstResponder)
             XCTAssertEqual(host.fittingSize.height, TabBarView.height)
-            host.frame = NSRect(x: 0, y: 0, width: 480, height: TabBarView.height)
+            host.frame = NSRect(x: 0, y: 0, width: 640, height: TabBarView.height)
             host.layoutSubtreeIfNeeded()
             let deadline = Date().addingTimeInterval(2)
             while box.frames.count < ids.count, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
@@ -148,8 +148,8 @@ final class TabBarTests: XCTestCase {
         let hovering = try titleFrames(hovered: ids[1])
         XCTAssertEqual(Set(resting.keys), Set(ids))
         XCTAssertEqual(resting, hovering)
-        // 103.5 宽的标签：左边留 10 点，右边 × 那一块 26 点（4 + 16 + 6）。
-        let tab = TabBarRules.tabWidth(availableWidth: 480, tabCount: 4)
+        // 143.5 宽的标签：左边留 10 点，右边 × 那一块 26 点（4 + 16 + 6）。
+        let tab = TabBarRules.tabWidth(availableWidth: 640, tabCount: 4)
         for id in ids {
             let frame = try XCTUnwrap(resting[id])
             XCTAssertEqual(frame.width, tab - 10 - 26, accuracy: 0.5, "\(id)")
