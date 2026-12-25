@@ -194,11 +194,9 @@ final class TabBarHost: NSHostingView<TabBarView>, NSViewToolTipOwner {
             .sink { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshToolTips() }
             }
-        // 换了选中的标签（点、快捷键、新增、关掉）：滚到它整个露出来。只是标题变了、关了别的标签时不动用户滚到的位置。
         selectionWatch = rootView.model.$items
-            .removeDuplicates { $0.first(where: \.isSelected)?.id == $1.first(where: \.isSelected)?.id }
             .sink { [weak self] items in
-                MainActor.assumeIsolated { self?.revealSelected(in: items) }
+                MainActor.assumeIsolated { self?.keepScroll(for: items) }
             }
     }
 
@@ -215,6 +213,28 @@ final class TabBarHost: NSHostingView<TabBarView>, NSViewToolTipOwner {
     /// 这一刻真正滚了多少。
     private var scroll: Double {
         TabBarRules.clampedScroll(rootView.model.scroll, availableWidth: bounds.width, tabCount: rootView.model.items.count)
+    }
+
+    /// 标签要换成 items（$items 发出来时模型里还是旧的）：换了选中的标签（点、快捷键、新增、关掉），或者选中的原来整个露着、
+    /// 关了它左边的会被带到外面去：滚到它整个露出来。别的时候（只是标题变了、用户把选中的滚出去了）不动用户滚到的位置。
+    /// 滚动量按新的标签数收一次并写回模型：不然标签关到放得下、以后又多起来时，会跳回早先的位置。
+    private func keepScroll(for items: [TabBarModel.Item]) {
+        guard bounds.width > 0 else { return }
+        let model = rootView.model, old = model.items
+        var wanted = TabBarRules.clampedScroll(model.scroll, availableWidth: bounds.width, tabCount: items.count)
+        if let index = items.firstIndex(where: \.isSelected) {
+            let before = old.firstIndex(where: \.isSelected)
+            let sameTab = before.map { old[$0].id == items[index].id } ?? false
+            let wasVisible = before.map {
+                TabBarRules.isFullyVisible($0, scroll: model.scroll, availableWidth: bounds.width, tabCount: old.count)
+            } ?? false
+            if !sameTab || wasVisible {
+                wanted = TabBarRules.scroll(revealing: index, from: wanted, availableWidth: bounds.width, tabCount: items.count)
+            }
+        }
+        guard wanted != model.scroll else { return }
+        model.scroll = wanted
+        refreshToolTips()
     }
 
     /// 滚到选中的标签整个露出来（已经露着就不动）。items：$items 发出来时模型里还是旧的，用发出来的这一份。

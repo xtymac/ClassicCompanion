@@ -279,6 +279,20 @@ final class TabMiddleClickTests: XCTestCase {
         XCTAssertEqual(model.scroll, 150)
         show(Array(ids.dropLast()), selected: ids[0])
         XCTAssertEqual(model.scroll, 150)
+        // 选中的第六个整个露着（左边 32），关掉它左边那个：它还整个露着，不被带到外面去。
+        show(ids, selected: ids[5])
+        model.scroll = 600
+        XCTAssertEqual(host.tabRects()[5].minX, 32)
+        let withoutFifth = ids.filter { $0 != ids[4] }
+        show(withoutFifth, selected: ids[5])
+        XCTAssertEqual(host.tabRects()[4].minX, TabBarRules.sideMargin)
+        try checkLayout(withoutFifth)
+        // 关到放得下，再在后台多开：不跳回早先滚到的位置。
+        model.scroll = 600
+        show(Array(ids[5...7]), selected: ids[5])
+        XCTAssertEqual(model.scroll, 0)
+        show(Array(ids[5...]) + Array(ids[..<5]), selected: ids[5])
+        XCTAssertEqual(model.scroll, 0)
         // 选中最后一个：滚到头。再选第一个：滚回来。
         show(ids, selected: ids[11])
         XCTAssertEqual(model.scroll, 898)

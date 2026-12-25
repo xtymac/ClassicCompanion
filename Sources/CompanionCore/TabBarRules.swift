@@ -85,6 +85,14 @@ public enum TabBarRules {
         return clampedScroll(wanted, availableWidth: availableWidth, tabCount: tabCount)
     }
 
+    /// 滚了 scroll 时第 index 个标签是不是整个露着。
+    public static func isFullyVisible(_ index: Int, scroll: Double, availableWidth: Double, tabCount: Int) -> Bool {
+        let width = tabWidth(availableWidth: availableWidth, tabCount: tabCount)
+        let left = sideMargin + Double(index) * (width + gap)
+            - clampedScroll(scroll, availableWidth: availableWidth, tabCount: tabCount)
+        return left >= -0.01 && left + width <= tabsViewport(availableWidth: availableWidth) + 0.01
+    }
+
     /// 横向位置 x（从标签栏左边量）落在第几个标签上（从 0 数）：第 i 个占 [sideMargin + i × (宽度 + gap), 再加一个宽度)，
     /// 宽度是 tabWidth(availableWidth:tabCount:)；滚动了 scroll 时都往左移这么多。落在边距、标签之间的间距、＋ 上或更右边时是 nil。
     /// 中键关标签页、悬停提示用（TabBarHost）。
