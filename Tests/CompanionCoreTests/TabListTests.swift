@@ -47,13 +47,12 @@ import Testing
         #expect(l.recentlyClosed.limit == 10)
     }
 
-    /// 默认上限 12 个（用户 11-27：4 个不够，加到 8 个；12-01 加到 12 个）。别的测试按 4 个写（TabList.testCapacity）。
-    @Test func testDefaultCapacityIsTwelve() throws {
+    /// 默认没有上限（用户 12-21：12 个满了以后开不了新的）。别的测试按 4 个写（TabList.testCapacity）。
+    @Test func testDefaultHasNoLimit() throws {
         var l = TabList()
-        #expect(l.capacity == 12)
-        for _ in 1..<12 { #expect(l.append() != .atCapacity) }
-        #expect(l.isFull)
-        #expect(l.append() == .atCapacity)
+        for _ in 1..<40 { #expect(l.append() != .atCapacity) }
+        #expect(l.tabs.count == 40)
+        #expect(!l.isFull)
         #expect(l.tab(atPosition: 8) == l.tabs[7])
     }
 
